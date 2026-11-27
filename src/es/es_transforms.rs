@@ -42,6 +42,7 @@ fn add_accent(char: &'static str) -> &'static str {
     char
 }
 
+/// Static [`LanguageTransformDescriptor`] for Spanish (`"es"`).
 pub static SPANISH_TRANSFORMS_DESCRIPTOR: LazyLock<LanguageTransformDescriptor> =
     LazyLock::new(|| LanguageTransformDescriptor {
         language: "es",
@@ -49,6 +50,7 @@ pub static SPANISH_TRANSFORMS_DESCRIPTOR: LazyLock<LanguageTransformDescriptor> 
         transforms: &ES_TRANSFORMS_MAP,
     });
 
+/// Spanish grammatical conditions map.
 pub static ES_CONDITIONS_MAP: LazyLock<ConditionMap> = LazyLock::new(|| {
     ConditionMap(IndexMap::from([
         (

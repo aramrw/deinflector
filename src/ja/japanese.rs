@@ -1,3 +1,6 @@
+//! Japanese character classification, kana/width conversion, pitch accent,
+//! mora counting, and furigana distribution utilities.
+
 use std::{
     cmp,
     collections::{HashMap, HashSet},
@@ -13,21 +16,31 @@ use crate::cjk_utils::{
     CJK_COMPATIBILITY_IDEOGRAPHS_RANGE, CJK_IDEOGRAPH_RANGES,
 };
 
+/// Unicode codepoint for hiragana small tsu (`っ`).
 pub const HIRAGANA_SMALL_TSU_CODE_POINT: u32 = 0x3063;
+/// Unicode codepoint for katakana small tsu (`ッ`).
 pub const KATAKANA_SMALL_TSU_CODE_POINT: u32 = 0x30c3;
+/// Unicode codepoint for katakana small ka (`ヵ`).
 pub const KATAKANA_SMALL_KA_CODE_POINT: u32 = 0x30f5;
+/// Unicode codepoint for katakana small ke (`ヶ`).
 pub const KATAKANA_SMALL_KE_CODE_POINT: u32 = 0x30f6;
+/// Unicode codepoint for the kana prolonged sound mark (`ー`).
 pub const KANA_PROLONGED_SOUND_MARK_CODE_POINT: u32 = 0x30fc;
 
+/// Hiragana codepoint range convertible to katakana (`ぁ..=ヶ`).
 pub const HIRAGANA_CONVERSION_RANGE: CodepointRange = (0x3041, 0x3096);
+/// Katakana codepoint range convertible to hiragana (`ァ..=ヶ`).
 pub const KATAKANA_CONVERSION_RANGE: CodepointRange = (0x30a1, 0x30f6);
 
+/// Full Hiragana Unicode block (`U+3040..=U+309F`).
 pub const HIRAGANA_RANGE: CodepointRange = (0x3040, 0x309f);
+/// Full Katakana Unicode block (`U+30A0..=U+30FF`).
 pub const KATAKANA_RANGE: CodepointRange = (0x30a0, 0x30ff);
 
+/// Combined hiragana and katakana codepoint ranges.
 pub const KANA_RANGES: &[CodepointRange] = &[HIRAGANA_RANGE, KATAKANA_RANGE];
 
-// Matches JS order and content
+/// All Unicode codepoint ranges considered Japanese text (kana, kanji, punctuation, fullwidth).
 pub static JAPANESE_RANGES: LazyLock<Vec<CodepointRange>> = LazyLock::new(|| {
     vec![
         HIRAGANA_RANGE,
@@ -59,6 +72,7 @@ pub static JAPANESE_RANGES: LazyLock<Vec<CodepointRange>> = LazyLock::new(|| {
     ]
 });
 
+/// Set of small kana characters that combine with the preceding character into a single mora.
 pub static SMALL_KANA_SET: LazyLock<HashSet<char>> = LazyLock::new(|| {
     HashSet::from([
         'ぁ', 'ぃ', 'ぅ', 'ぇ', 'ぉ', 'ゃ', 'ゅ', 'ょ', 'ゎ', 'ァ', 'ィ', 'ゥ', 'ェ', 'ォ', 'ャ',
@@ -66,7 +80,7 @@ pub static SMALL_KANA_SET: LazyLock<HashSet<char>> = LazyLock::new(|| {
     ])
 });
 
-// Fixed to match JS structure with '---' placeholders
+/// Mapping from halfwidth katakana characters to `[base, dakuten, handakuten]` fullwidth variants.
 #[rustfmt::skip]
 pub static HALFWIDTH_KATAKANA_MAP: LazyLock<HashMap<char, &str>> = LazyLock::new(|| {
     HashMap::from([
@@ -97,6 +111,7 @@ static VOWEL_TO_KANA_MAPPING: LazyLock<HashMap<char, &str>> = LazyLock::new(|| {
     ])
 });
 
+/// Mapping from each kana character to its trailing vowel (`'a'`, `'i'`, `'u'`, `'e'`, `'o'`, or `'_'`).
 pub static KANA_TO_VOWEL_MAPPING: LazyLock<HashMap<char, char>> = LazyLock::new(|| {
     let mut map = HashMap::new();
     for (&vowel, characters) in VOWEL_TO_KANA_MAPPING.iter() {
@@ -107,20 +122,28 @@ pub static KANA_TO_VOWEL_MAPPING: LazyLock<HashMap<char, char>> = LazyLock::new(
     map
 });
 
+/// Intermediate kana/non-kana grouping used when aligning furigana with a term.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FuriganaGroup {
+    /// Whether this group consists solely of kana characters.
     pub is_kana: bool,
+    /// Original substring for this group.
     pub text: String,
+    /// Optional hiragana-normalized version of `text` when `is_kana` is `true`.
     pub text_normalized: Option<String>,
 }
 
+/// A single term segment paired with its optional furigana reading.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FuriganaSegment {
+    /// Surface text of the segment.
     pub text: String,
+    /// Optional furigana reading for `text` (`None` for kana-only segments).
     pub reading: Option<String>,
 }
 
 impl FuriganaSegment {
+    /// Creates a [`FuriganaSegment`], normalizing an empty reading string to `None`.
     pub fn create_furigana_segment(text: String, reading: Option<String>) -> Self {
         let final_reading = reading.and_then(|r| if r.is_empty() { None } else { Some(r) });
         Self {
@@ -130,27 +153,40 @@ impl FuriganaSegment {
     }
 }
 
+/// Japanese pitch accent pattern category.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PitchCategory {
+    /// Flat (平板): no downstep (`0`).
     Heiban,
+    /// Verb/adjective with a non-zero downstep (起伏).
     Kifuku,
+    /// Downstep after the first mora (`1`, 頭高).
     Atamadaka,
+    /// Downstep after the final mora (尾高).
     Odaka,
+    /// Downstep on an internal mora (中高).
     Nakadaka,
 }
 
+/// Type of Japanese kana diacritic mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiacriticType {
+    /// Voicing mark (`゛`).
     Dakuten,
+    /// Semi-voicing mark (`゜`).
     Handakuten,
 }
 
+/// Base kana character and diacritic type for a voiced/semi-voiced kana character.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiacriticInfo {
+    /// Unvoiced base kana character.
     pub character: char,
+    /// Diacritic applied to `character`.
     pub diacritic_type: DiacriticType,
 }
 
+/// Mapping from voiced/semi-voiced kana characters to their base [`DiacriticInfo`].
 pub static DIACRITIC_MAPPING: LazyLock<HashMap<char, DiacriticInfo>> = LazyLock::new(|| {
     const KANA: &str = "うゔ-かが-きぎ-くぐ-けげ-こご-さざ-しじ-すず-せぜ-そぞ-ただ-ちぢ-つづ-てで-とど-はばぱひびぴふぶぷへべぺほぼぽワヷ-ヰヸ-ウヴ-ヱヹ-ヲヺ-カガ-キギ-クグ-ケゲ-コゴ-サザ-シジ-スズ-セゼ-ソゾ-タダ-チヂ-ツヅ-テデ-トド-ハバパヒビピフブプヘベペホボポ";
     let mut map = HashMap::new();
@@ -190,7 +226,7 @@ fn get_prolonged_hiragana(prev_char: char) -> Option<char> {
     }
 }
 
-// O(n) implementation returning byte length of common char prefix
+/// Returns the UTF-8 byte length of the common character prefix shared by `text1` and `text2`.
 pub fn get_stem_length<T: AsRef<str>>(text1: T, text2: T) -> usize {
     let text1 = text1.as_ref();
     let text2 = text2.as_ref();
@@ -204,31 +240,37 @@ pub fn get_stem_length<T: AsRef<str>>(text1: T, text2: T) -> usize {
 
 // Character code testing functions
 
+/// Returns `true` if `code_point` is a CJK ideograph (kanji).
 pub fn is_code_point_kanji(code_point: u32) -> bool {
     is_code_point_in_ranges(code_point, &CJK_IDEOGRAPH_RANGES)
 }
 
+/// Returns `true` if `code_point` is a hiragana or katakana character.
 pub fn is_code_point_kana(code_point: u32) -> bool {
     is_code_point_in_ranges(code_point, KANA_RANGES)
 }
 
+/// Returns `true` if `code_point` falls within [`JAPANESE_RANGES`].
 pub fn is_code_point_japanese(code_point: u32) -> bool {
     is_code_point_in_ranges(code_point, &JAPANESE_RANGES)
 }
 
 // String testing functions
 
+/// Returns `true` if `str` is non-empty and every character is hiragana or katakana.
 pub fn is_string_entirely_kana<T: AsRef<str>>(str: T) -> bool {
     let str = str.as_ref();
     !str.is_empty() && str.chars().all(|c| is_code_point_kana(c as u32))
 }
 
+/// Returns `true` if `str` contains at least one character in [`JAPANESE_RANGES`].
 pub fn is_string_partially_japanese(str: &str) -> bool {
     !str.is_empty() && str.chars().any(|c| is_code_point_japanese(c as u32))
 }
 
 // Mora functions
 
+/// Returns `true` if the mora at `mora_index` has a high pitch given `pitch_accent_downstep_position`.
 pub fn is_mora_pitch_high(mora_index: usize, pitch_accent_downstep_position: usize) -> bool {
     match pitch_accent_downstep_position {
         0 => mora_index > 0,
@@ -237,6 +279,7 @@ pub fn is_mora_pitch_high(mora_index: usize, pitch_accent_downstep_position: usi
     }
 }
 
+/// Classifies the [`PitchCategory`] of `text` given its downstep position and whether it is a verb or adjective.
 pub fn get_pitch_category(
     text: &str,
     pitch_accent_downstep_position: usize,
@@ -265,6 +308,7 @@ pub fn get_pitch_category(
     None
 }
 
+/// Splits kana `text` into individual morae, attaching small yoon/vowel kana to the preceding mora.
 pub fn get_kana_morae<T: AsRef<str>>(text: T) -> Vec<String> {
     let text = text.as_ref();
     let mut morae: Vec<String> = Vec::new();
@@ -278,6 +322,7 @@ pub fn get_kana_morae<T: AsRef<str>>(text: T) -> Vec<String> {
     morae
 }
 
+/// Returns the number of morae in kana `text`.
 pub fn get_kana_mora_count<T: AsRef<str>>(text: T) -> u16 {
     let mut mora_count: u16 = 0;
     for c in text.as_ref().chars() {
@@ -290,6 +335,7 @@ pub fn get_kana_mora_count<T: AsRef<str>>(text: T) -> u16 {
 
 // Conversion functions
 
+/// Converts katakana in `text` to hiragana, optionally preserving prolonged sound marks (`ー`).
 pub fn convert_katakana_to_hiragana<T: AsRef<str>>(
     text: T,
     keep_prolonged_sound_marks: bool,
@@ -327,6 +373,7 @@ pub fn convert_katakana_to_hiragana<T: AsRef<str>>(
     result
 }
 
+/// Converts hiragana in `text` to katakana.
 pub fn convert_hiragana_to_katakana<T: AsRef<str>>(text: T) -> String {
     let mut result = String::new();
     let text = text.as_ref();
@@ -345,6 +392,7 @@ pub fn convert_hiragana_to_katakana<T: AsRef<str>>(text: T) -> String {
     result
 }
 
+/// Converts ASCII alphanumeric characters (`0-9`, `A-Z`, `a-z`) in `text` to fullwidth equivalents.
 pub fn convert_alphanumeric_to_fullwidth<T: AsRef<str>>(text: T) -> String {
     text.as_ref()
         .chars()
@@ -360,6 +408,7 @@ pub fn convert_alphanumeric_to_fullwidth<T: AsRef<str>>(text: T) -> String {
         .collect()
 }
 
+/// Converts fullwidth alphanumeric characters in `text` to standard ASCII equivalents.
 pub fn convert_fullwidth_alphanumeric_to_normal<T: AsRef<str>>(text: T) -> String {
     text.as_ref()
         .chars()
@@ -375,6 +424,7 @@ pub fn convert_fullwidth_alphanumeric_to_normal<T: AsRef<str>>(text: T) -> Strin
         .collect()
 }
 
+/// Converts halfwidth katakana (including trailing halfwidth dakuten/handakuten) to fullwidth katakana.
 pub fn convert_halfwidth_kana_to_fullwidth(text: &str) -> String {
     let mut result = String::new();
     let mut chars = text.chars().peekable();
@@ -410,10 +460,12 @@ pub fn convert_halfwidth_kana_to_fullwidth(text: &str) -> String {
     result
 }
 
+/// Returns the base character and [`DiacriticType`] for a voiced/semi-voiced kana `character`, if any.
 pub fn get_kana_diacritic_info(character: char) -> Option<DiacriticInfo> {
     DIACRITIC_MAPPING.get(&character).copied()
 }
 
+/// Returns `true` if the kana `code_point` can take a dakuten (`゛`).
 pub fn dakuten_allowed(code_point: u32) -> bool {
     (0x304B..=0x3068).contains(&code_point)
         || (0x306F..=0x307B).contains(&code_point)
@@ -421,10 +473,12 @@ pub fn dakuten_allowed(code_point: u32) -> bool {
         || (0x30CF..=0x30DB).contains(&code_point)
 }
 
+/// Returns `true` if the kana `code_point` can take a handakuten (`゜`).
 pub fn handakuten_allowed(code_point: u32) -> bool {
     (0x306F..=0x307B).contains(&code_point) || (0x30CF..=0x30DB).contains(&code_point)
 }
 
+/// Combines kana characters followed by combining dakuten (`U+3099`) or handakuten (`U+309A`) into precomposed characters.
 pub fn normalize_combining_characters(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -455,7 +509,7 @@ pub fn normalize_combining_characters(text: &str) -> String {
     result
 }
 
-// Fixed to use `nfkd()` and correct import
+/// Normalizes CJK compatibility ideographs in `text` using NFKD decomposition.
 pub fn normalize_cjk_compatibility_characters(text: &str) -> String {
     text.chars()
         .map(|c| {
@@ -615,6 +669,7 @@ fn segmentize_furigana(
     }
 }
 
+/// Distributes `reading` as [`FuriganaSegment`]s aligned to the kanji/kana groups of `term`.
 pub fn distribute_furigana(term: String, reading: String) -> Vec<FuriganaSegment> {
     if reading == term {
         return vec![FuriganaSegment::create_furigana_segment(term, None)];
@@ -665,7 +720,7 @@ pub fn distribute_furigana(term: String, reading: String) -> Vec<FuriganaSegment
     )]
 }
 
-// Fixed to use byte length stem
+/// Distributes furigana for an inflected `source` form given the dictionary `term` and `reading`.
 pub fn distribute_furigana_inflected(
     term: String,
     mut reading: String,
@@ -740,6 +795,7 @@ pub fn distribute_furigana_inflected(
 
 // Miscellaneous
 
+/// Returns `true` if `code_point` is an emphatic kana mark (`っ`, `ッ`, or `ー`).
 pub fn is_emphatic_code_point(code_point: u32) -> bool {
     matches!(
         code_point,
@@ -749,6 +805,7 @@ pub fn is_emphatic_code_point(code_point: u32) -> bool {
     )
 }
 
+/// Collapses repeated emphatic characters (`っ`, `ッ`, `ー`) in `text`, optionally removing them completely when `full_collapse` is `true`.
 pub fn collapse_emphatic_sequences(text: &str, full_collapse: bool) -> String {
     let chars: Vec<char> = text.chars().collect();
     let len = chars.len();

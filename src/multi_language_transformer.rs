@@ -1,3 +1,5 @@
+//! Multi-language deinflection facade wrapping per-language [`LanguageTransformer`](crate::transformer::LanguageTransformer) instances.
+
 use std::collections::HashMap;
 
 use crate::{
@@ -5,8 +7,7 @@ use crate::{
     transformer::{InflectionRule, InflectionRuleChain, LanguageTransformer, TransformedText},
 };
 
-// key: language (ie: "en", "ja")
-// valueL LanguageTransformer
+/// Deinflection engine that dispatches transformations by ISO language code (e.g. `"ja"`, `"en"`, `"es"`, `"de"`).
 #[derive(Clone, Debug)]
 pub struct MultiLanguageTransformer {
     inner: HashMap<&'static str, LanguageTransformer>,
@@ -34,6 +35,9 @@ impl MultiLanguageTransformer {
         }
     }
 
+    /// Computes combined condition bitflags for `parts_of_speech` in `language`.
+    ///
+    /// Returns `0` if `language` has no registered transformer.
     pub fn get_condition_flags_from_parts_of_speech(
         &self,
         language: &str,
@@ -45,6 +49,9 @@ impl MultiLanguageTransformer {
             .unwrap_or(0)
     }
 
+    /// Computes combined condition bitflags for `condition_types` in `language`.
+    ///
+    /// Returns `0` if `language` has no registered transformer.
     pub fn get_condition_flags_from_condition_types(
         &self,
         language: &str,
@@ -56,6 +63,9 @@ impl MultiLanguageTransformer {
             .unwrap_or(0)
     }
 
+    /// Computes the condition bitflag for a single `condition_type` in `language`.
+    ///
+    /// Returns `0` if `language` has no registered transformer.
     pub fn get_condition_flags_from_condition_type(
         &self,
         language: &str,
@@ -67,6 +77,9 @@ impl MultiLanguageTransformer {
             .unwrap_or(0)
     }
 
+    /// Generates all deinflected candidate forms and traces for `source_text` in `language`.
+    ///
+    /// If `language` is unsupported, returns a single un-transformed entry containing `source_text`.
     pub fn transform(&self, language: &str, source_text: &str) -> Vec<TransformedText> {
         match self.inner.get(language) {
             Some(lt) => lt.transform(source_text),
@@ -78,6 +91,7 @@ impl MultiLanguageTransformer {
         }
     }
 
+    /// Resolves internal `inflection_rules` names into user-facing [`InflectionRuleChain`] entries for `language`.
     pub fn get_user_facing_inflection_rules(
         &self,
         language: &str,

@@ -1,3 +1,5 @@
+//! Chinese character range predicates and Pinyin normalization utilities.
+
 // In a real project, you would add these to your Cargo.toml:
 // unicode-normalization = "0.1"
 // regex = "1"
@@ -11,22 +13,29 @@ use unicode_normalization::{is_nfc, UnicodeNormalization}; // For NFC normalizat
 /// Represents a range of Unicode code points [start, end] inclusive.
 pub type CodepointRange = (u32, u32);
 
-// These would typically come from your CJK_util module/crate
+/// CJK Unified Ideographs and Extension A ranges.
 pub const CJK_IDEOGRAPH_RANGES: &[CodepointRange] = &[
     (0x4E00, 0x9FFF), // CJK Unified Ideographs
     (0x3400, 0x4DBF), // CJK Unified Ideographs Extension A
                       // ... other CJK ideograph ranges
 ];
+/// CJK Symbols and Punctuation range (`U+3000..=U+303F`).
 pub const CJK_PUNCTUATION_RANGE: CodepointRange = (0x3000, 0x303F);
+/// Halfwidth and Fullwidth Forms range (`U+FF00..=U+FFEF`).
 pub const FULLWIDTH_CHARACTER_RANGES: &[CodepointRange] = &[
     (0xFF00, 0xFFEF), // Halfwidth and Fullwidth Forms
                       // ... other fullwidth ranges
 ];
 
+/// Bopomofo (Zhuyin) block (`U+3100..=U+312F`).
 pub const BOPOMOFO_RANGE: CodepointRange = (0x3100, 0x312f);
+/// Bopomofo Extended block (`U+31A0..=U+31BF`).
 pub const BOPOMOFO_EXTENDED_RANGE: CodepointRange = (0x31a0, 0x31bf);
+/// Ideographic Symbols and Punctuation block (`U+16FE0..=U+16FFF`).
 pub const IDEOGRAPHIC_SYMBOLS_AND_PUNCTUATION_RANGE: CodepointRange = (0x16fe0, 0x16fff);
+/// Small Form Variants block (`U+FE50..=U+FE6F`).
 pub const SMALL_FORM_RANGE: CodepointRange = (0xfe50, 0xfe6f);
+/// Vertical Forms block (`U+FE10..=U+FE1F`).
 pub const VERTICAL_FORM_RANGE: CodepointRange = (0xfe10, 0xfe1f);
 
 /// Chinese character ranges, roughly ordered in order of expected frequency.

@@ -1,3 +1,5 @@
+//! Thin wrappers around `wana_kana` for converting between romaji and Japanese kana.
+
 // allows converting japanese to romaji, do not remove!!
 use wana_kana::ConvertJapanese;
 
@@ -13,10 +15,13 @@ pub fn convert_to_kana<T: AsRef<str>>(text: T) -> String {
     text.as_ref().to_kana()
 }
 
+/// Converts Japanese kana text to Hepburn romaji.
 pub fn convert_to_romaji<T: AsRef<str>>(text: T) -> String {
     text.as_ref().to_romaji()
 }
 
+/// Converts ASCII and fullwidth alphabetic segments (and dashes) in `text` to hiragana,
+/// preserving non-alphabetic characters as-is.
 pub fn convert_alphabetic_to_kana<T: AsRef<str>>(text: T) -> String {
     let mut part = String::new();
     let mut result = String::new();

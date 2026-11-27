@@ -1,3 +1,6 @@
+//! Built-in text preprocessors for normalizing Japanese and German input text
+//! before dictionary lookup.
+
 use crate::{
     ja::japanese::{
         collapse_emphatic_sequences, convert_alphanumeric_to_fullwidth,
@@ -22,8 +25,7 @@ fn convert_half_width_characters_helper(text: &str, setting: TextProcessorSettin
     text.to_owned()
 }
 
-/// <bool, bool>
-/// [TextProcessorSetting]
+/// Preprocessor that converts halfwidth katakana to fullwidth (`ﾖﾐﾁｬﾝ` → `ヨミチャン`).
 pub const CONVERT_HALF_WIDTH_CHARACTERS: TextProcessor = TextProcessor {
     name: "Convert Half Width Characters to Full Width",
     description: "ﾖﾐﾁｬﾝ → ヨミチャン",
@@ -31,6 +33,7 @@ pub const CONVERT_HALF_WIDTH_CHARACTERS: TextProcessor = TextProcessor {
     process: convert_half_width_characters_helper,
 };
 
+/// Helper function for [`ALPHABETIC_TO_HIRAGANA`] that converts romaji to hiragana when enabled.
 pub fn alphabetic_to_hiragana_helper(text: &str, setting: TextProcessorSetting) -> String {
     if matches!(setting, TextProcessorSetting::Bool(true)) {
         return convert_alphabetic_to_kana(text);
@@ -38,6 +41,7 @@ pub fn alphabetic_to_hiragana_helper(text: &str, setting: TextProcessorSetting) 
     text.to_owned()
 }
 
+/// Preprocessor that converts alphabetic characters (romaji) to hiragana (`yomichan` → `よみちゃん`).
 pub const ALPHABETIC_TO_HIRAGANA: TextProcessor = TextProcessor {
     name: "Convert Alphabetic Characters to Hiragana",
     description: "yomichan → よみちゃん",
@@ -56,6 +60,7 @@ fn process_alphanumeric_width_variants(s: &str, setting: TextProcessorSetting) -
     }
 }
 
+/// Bidirectional preprocessor converting between fullwidth and normal ASCII alphanumeric characters.
 pub const ALPHANUMERIC_WIDTH_VARIANTS: BidirectionalConversionPreProcessor =
     BidirectionalConversionPreProcessor {
         name: "Convert Between Alphabetic Width Variants",
@@ -79,6 +84,7 @@ fn process_hiragana_to_katakana(s: &str, setting: TextProcessorSetting) -> Strin
     }
 }
 
+/// Bidirectional preprocessor converting between hiragana and katakana.
 pub const CONVERT_HIRAGANA_TO_KATAKANA: BidirectionalConversionPreProcessor =
     BidirectionalConversionPreProcessor {
         name: "Convert Hiragana to Katakana",
@@ -105,6 +111,7 @@ fn collapse_emphatic_sequences_helper(text: &str, setting: TextProcessorSetting)
     }
 }
 
+/// Preprocessor that collapses emphatic prolonged/geminated character sequences (e.g. `すっっごーーい`).
 pub const COLLAPSE_EMPHATIC_SEQUENCES: TextProcessor = TextProcessor {
     name: "Collapse Emphatic Character Sequences",
     description: "すっっごーーい → すっごーい / すごい",
@@ -123,6 +130,7 @@ fn normalize_combining_characters_helper(text: &str, setting: TextProcessorSetti
     text.to_owned()
 }
 
+/// Preprocessor that normalizes combining dakuten/handakuten marks into precomposed characters.
 pub const NORMALIZE_COMBINING_CHARACTERS: TextProcessor = TextProcessor {
     name: "Normalize Combining Characters",
     description: "ド → ド (U+30C8 U+3099 → U+30C9)",
@@ -140,6 +148,7 @@ fn normalize_cjk_compatibility_characters_helper(
     text.to_owned()
 }
 
+/// Preprocessor that normalizes CJK compatibility characters (e.g. `㌀` → `アパート`).
 pub const NORMALIZE_CJK_COMPATIBILITY_CHARACTERS: TextProcessor = TextProcessor {
     name: "Normalize CJK Compatibility Characters",
     description: "㌀ → アパート",
@@ -154,6 +163,7 @@ fn standardize_kanji_helper(text: &str, setting: TextProcessorSetting) -> String
     text.to_owned()
 }
 
+/// Preprocessor that converts archaic/kyujitai kanji variants to their modern standard forms (`萬` → `万`).
 pub const STANDARDIZE_KANJI: TextProcessor = TextProcessor {
     name: "Convert kanji variants to their modern standard form",
     description: "萬 → 万",
@@ -176,6 +186,7 @@ fn process_eszett(s: &str, setting: TextProcessorSetting) -> String {
     }
 }
 
+/// Bidirectional German preprocessor converting between `ß`/`ẞ` and `ss`/`SS`.
 pub const ESZETT_PREPROCESSOR: BidirectionalConversionPreProcessor =
     BidirectionalConversionPreProcessor {
         name: "Convert \"ß\" to \"ss\"",

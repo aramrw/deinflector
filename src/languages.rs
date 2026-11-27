@@ -1,3 +1,6 @@
+//! High-level query functions for supported languages, their text processors,
+//! reading normalizers, and transform descriptors.
+
 use std::sync::Arc;
 
 use crate::{
@@ -12,6 +15,7 @@ use super::{
     },
 };
 
+/// Returns summary metadata for every language registered in [`LANGUAGE_DESCRIPTOR_MAP`].
 pub fn get_language_summaries() -> Vec<LanguageSummary> {
     LANGUAGE_DESCRIPTOR_MAP
         .values()
@@ -46,6 +50,7 @@ fn test_get_language_summaries() {
     assert!(!is_text_lookup_worthy("hello", "unknown_lang"));
 }
 
+/// Returns all languages that define a custom reading normalizer function.
 pub fn get_all_language_reading_normalizers() -> Vec<LanguageAndReadingNormalizer> {
     LANGUAGE_DESCRIPTOR_MAP
         .values()
@@ -61,6 +66,9 @@ pub fn get_all_language_reading_normalizers() -> Vec<LanguageAndReadingNormalize
         .collect::<Vec<LanguageAndReadingNormalizer>>()
 }
 
+/// Returns `true` if `text` is worth looking up for `language` (e.g. contains Japanese characters for `"ja"`).
+///
+/// Returns `false` if `language` is unknown, and `true` if the language has no custom predicate.
 pub fn is_text_lookup_worthy(text: &str, language: &str) -> bool {
     if let Some(descriptor) = LANGUAGE_DESCRIPTOR_MAP.get(language) {
         return descriptor.is_text_lookup_worthy.map_or(true, |itlw_fn| itlw_fn(text));
@@ -71,6 +79,7 @@ pub fn is_text_lookup_worthy(text: &str, language: &str) -> bool {
     false
 }
 
+/// Returns the [`LanguageAndTransforms`] descriptors for all languages that support deinflection.
 pub fn get_all_language_transform_descriptors() -> Vec<LanguageAndTransforms> {
     let mut results: Vec<LanguageAndTransforms> = Vec::new();
     for entry in LANGUAGE_DESCRIPTOR_MAP.values() {
@@ -85,7 +94,7 @@ pub fn get_all_language_transform_descriptors() -> Vec<LanguageAndTransforms> {
     results
 }
 
-// Retrieves a list of language processors for all configured languages.
+/// Retrieves a list of language processors for all configured languages.
 ///
 /// This function iterates over the `LANGUAGE_DESCRIPTOR_MAP`, and for each language,
 /// it extracts the ISO code, and clones its pre-defined text preprocessors and postprocessors.

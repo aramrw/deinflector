@@ -1,3 +1,5 @@
+//! Core language transformation engine, rule definitions, condition flags, and trace types.
+
 use std::{
     clone,
     fmt::Display,
@@ -23,29 +25,46 @@ use crate::{
         NORMALIZE_COMBINING_CHARACTERS,
     },
 };
+/// Compiled representation of a [`Transform`] with bitflag conditions and a fast heuristic regex.
 #[derive(Debug, Clone)]
 pub struct InternalTransform {
+    /// Transform identifier key from the [`TransformMap`].
     pub id: &'static str,
+    /// Human-readable transform name.
     pub name: &'static str,
+    /// Compiled rules belonging to this transform.
     pub rules: Vec<InternalRule>,
+    /// Combined regex heuristic used to quickly skip inapplicable rules.
     pub heuristic: Regex,
+    /// Optional human-readable description of the transform.
     pub description: Option<&'static str>,
 }
 
+/// Internal candidate chain of inflection rules produced during lookup.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InternalInflectionRuleChainCandidate {
+    /// Where the inflection information originated.
     pub source: InflectionSource,
+    /// Sequence of internal transform IDs applied.
     pub inflection_rules: Vec<String>,
 }
 
+/// Compiled form of a [`Rule`] with resolved condition bitmasks.
 #[derive(Debug, Clone)]
 pub struct InternalRule {
+    /// Whether this rule matches a suffix, prefix, whole word, or custom pattern.
     pub rule_type: RuleType,
+    /// Regex tested against candidate text to check applicability.
     pub is_inflected: Regex,
+    /// Literal affix string for fast prefix/suffix/whole-word matching, if applicable.
     pub inflected_str: Option<String>,
+    /// Replacement string used by generic deinflection functions.
     pub deinflected: &'static str,
+    /// Deinflection strategy executed when this rule matches.
     pub deinflect_fn: DeinflectFnType,
+    /// Bitmask of required input conditions.
     pub conditions_in: usize,
+    /// Bitmask of output conditions produced after applying the rule.
     pub conditions_out: usize,
 }
 
@@ -75,14 +94,19 @@ impl RuleDeinflectFnTrait for InternalRule {
     }
 }
 
+/// A candidate deinflected text string together with its active conditions and step trace.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TransformedText {
+    /// Deinflected candidate text.
     pub text: String,
+    /// Bitmask of active condition flags for this candidate.
     pub conditions: usize,
+    /// Sequence of transformation frames that produced this candidate.
     pub trace: Trace,
 }
 
 impl TransformedText {
+    /// Constructs a [`TransformedText`] from `text`, `conditions`, and `trace`.
     pub fn create_transformed_text(text: String, conditions: usize, trace: Trace) -> Self {
         Self {
             text,
@@ -92,76 +116,120 @@ impl TransformedText {
     }
 }
 
+/// Ordered sequence of [`TraceFrame`] steps recording how a word was deinflected.
 pub type Trace = Vec<TraceFrame>;
 
+/// A single deinflection step recorded in a [`Trace`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraceFrame {
+    /// Text after applying the rule.
     pub text: String,
+    /// Identifier of the transform that applied.
     pub transform: String,
+    /// Index of the rule within the transform.
     pub rule_index: usize,
 }
 
+/// Mapping from condition type names to bitflag masks.
 pub type ConditionTypeToConditionFlagsMap = HashMap<String, u32>;
 
+/// Compiled internal representation of a [`LanguageTransformDescriptor`].
 pub struct LanguageTransformDescriptorInternal {
     transforms: Vec<InternalTransform>,
     condition_type_to_condition_flags_map: ConditionTypeToConditionFlagsMap,
     part_of_speech_to_condition_flags_map: ConditionTypeToConditionFlagsMap,
 }
 
+/// User-facing candidate chain of inflection rules and its origin.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Hash, PartialOrd, Ord)]
 pub struct InflectionRuleChainCandidate {
+    /// Origin of the inflection rules.
     pub source: InflectionSource,
+    /// Ordered list of user-facing inflection rules.
     pub inflection_rules: InflectionRuleChain,
 }
 impl Eq for InflectionRuleChainCandidate {}
 
+/// Origin of an inflection rule chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InflectionSource {
+    /// Inferred algorithmically by the deinflector.
     Algorithm,
+    /// Provided by a dictionary entry.
     Dictionary,
+    /// Confirmed by both the algorithm and a dictionary entry.
     Both,
 }
 
+/// Ordered list of user-facing [`InflectionRule`] entries.
 pub type InflectionRuleChain = Vec<InflectionRule>;
 
+/// User-facing inflection rule name and optional description.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Eq, PartialOrd, Ord, Hash)]
 pub struct InflectionRule {
+    /// Display name of the inflection rule.
     pub name: String,
+    /// Optional explanatory description.
     pub description: Option<String>,
 }
 
 /// Errors for [`LanguageTransformer`].
 #[derive(snafu::Snafu, Debug)]
 pub enum LanguageTransformerError {
+    /// A transform rule referenced an invalid or unknown condition.
     #[snafu(display("invalid transform conditions: {transform_id}.rules[{index}]"))]
     InvalidConditions {
+        /// Underlying condition resolution error.
         source: ConditionError,
+        /// Identifier of the transform containing the invalid rule.
         transform_id: String,
+        /// Zero-based index of the rule within the transform.
         index: usize,
     },
+    /// Failed to construct the condition flags map.
     #[snafu(display("Failed to get conditions_flag_map: {e}"))]
-    ConditionsFlagMap { e: String },
+    ConditionsFlagMap {
+        /// Error description.
+        e: String,
+    },
+    /// A cycle was detected while applying deinflection rules.
     #[snafu(display(
         "[cycle detected]\n  transform: [{transform_name}] rule[{j}]\n  text: {text}\n  trace: {trace:?}"
     ))]
     CycleDetected {
+        /// Name of the transform where the cycle occurred.
         transform_name: String,
+        /// Rule index within the transform.
         j: usize,
+        /// Candidate text at the point of cycle detection.
         text: String,
+        /// Trace accumulated prior to the cycle.
         trace: Vec<TraceFrame>,
     },
 }
 
+/// Errors that can occur when resolving condition definitions and bitflags.
 #[derive(thiserror::Error)]
 pub enum ConditionError {
+    /// A referenced condition name was not found in the condition flags map.
     #[error("Map does not contain condition: ({condition:?})")]
-    Missing { index: usize, condition: String },
+    Missing {
+        /// Index of the missing condition in the input slice.
+        index: usize,
+        /// Name of the missing condition.
+        condition: String,
+    },
+    /// The provided condition types slice was empty.
     #[error("`condition_types` is empty.")]
     EmptyTypes,
+    /// Sub-conditions formed a circular dependency.
     #[error("Cycle detected in sub-rule declarations. The conditions [{conditions}] form a dependency cycle. Sub-rules cannot reference each other in a loop.")]
-    SubRuleCycle { conditions: String },
+    SubRuleCycle {
+        /// Formatted cycle of condition names.
+        conditions: String,
+    },
+    /// More than 32 distinct base conditions were registered.
     #[error("Maximum Number of Conditions was Exceeded.")]
     MaxConditions,
 }
@@ -172,7 +240,7 @@ impl std::fmt::Debug for ConditionError {
     }
 }
 
-/// [`MultiLanguageTransformer`]'s inner language specific deconjugator.
+/// [`MultiLanguageTransformer`](crate::multi_language_transformer::MultiLanguageTransformer)'s inner language-specific deconjugator.
 #[derive(Debug, Clone, Default)]
 pub struct LanguageTransformer {
     next_flag_index: usize,
@@ -182,6 +250,7 @@ pub struct LanguageTransformer {
 }
 
 impl LanguageTransformer {
+    /// Creates an empty [`LanguageTransformer`] with no descriptors loaded.
     pub fn new() -> Self {
         Self::default()
     }
@@ -396,6 +465,7 @@ impl LanguageTransformer {
         new_trace
     }
 
+    /// Resolves internal `inflection_rules` IDs into user-facing [`InflectionRuleChain`] items.
     pub fn get_user_facing_inflection_rules(
         &self,
         inflection_rules: &[String],
@@ -431,6 +501,7 @@ impl LanguageTransformer {
         current_conditions == 0 || (current_conditions & next_conditions) != 0
     }
 
+    /// Builds a [`ConditionFlagsMap`] from `conditions`, assigning unique bitflags and resolving sub-conditions.
     pub fn get_condition_flags_map(
         &self,
         conditions: Vec<ConditionMapEntry>,
@@ -536,17 +607,23 @@ impl std::ops::Deref for ConditionMap {
     }
 }
 
+/// Single key-value entry in a [`ConditionMap`].
 #[derive(Debug, Clone)]
 pub struct ConditionMapEntry(String, Condition);
 
+/// Static descriptor defining all conditions and transforms for a single language.
 #[derive(Debug, Clone)]
 pub struct LanguageTransformDescriptor {
+    /// ISO language code (e.g. `"ja"`, `"en"`, `"es"`, `"de"`).
     pub language: &'static str,
+    /// Map of condition identifiers to [`Condition`] definitions.
     pub conditions: &'static ConditionMap,
+    /// Map of transform identifiers to [`Transform`] definitions.
     pub transforms: &'static TransformMap,
 }
 
 impl LanguageTransformDescriptor {
+    /// Returns all condition entries as owned [`ConditionMapEntry`] values.
     pub fn _get_condition_entries(&self) -> Vec<ConditionMapEntry> {
         self.conditions
             .iter()
@@ -555,18 +632,26 @@ impl LanguageTransformDescriptor {
     }
 }
 
+/// Resolved mapping from condition names to bitmasks alongside the next free bit index.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConditionFlagsMap {
+    /// Mapping from condition identifier to bitmask.
     pub map: IndexMap<String, usize>,
+    /// Next unused bit index.
     pub next_flag_index: usize,
 }
 
+/// Definition of a grammatical or part-of-speech condition used to constrain rule chaining.
 #[derive(Debug, Clone)]
 //#[serde(rename_all = "camelCase")]
 pub struct Condition {
+    /// Human-readable condition name.
     pub name: &'static str,
+    /// Whether this condition corresponds to a dictionary-form part of speech.
     pub is_dictionary_form: bool,
+    /// Optional localized names for this condition.
     pub i18n: Option<Vec<RuleI18n>>,
+    /// Optional list of sub-condition keys whose bitflags are combined for this condition.
     pub sub_conditions: Option<&'static [&'static str]>,
 }
 
@@ -577,7 +662,7 @@ enum DeserializeTransformMapError {
 }
 
 type TransformMapInner = IndexMap<&'static str, Transform>;
-// Named `TransformMapObject` in yomitan.
+/// Ordered map of transform identifiers to [`Transform`] definitions (`TransformMapObject` in Yomitan).
 #[derive(Debug, Clone)]
 pub struct TransformMap(pub TransformMapInner);
 
@@ -599,18 +684,27 @@ impl std::ops::Deref for TransformMap {
     }
 }
 
+/// A named group of deinflection [`Rule`]s representing a grammatical transformation.
 #[derive(Debug, Clone)]
 pub struct Transform {
+    /// Human-readable transform name.
     pub name: &'static str,
+    /// Optional description or example of the transformation.
     pub description: Option<&'static str>,
+    /// Optional localized transform names and descriptions.
     pub i18n: Option<Vec<TransformI18n>>,
+    /// Rules belonging to this transform.
     pub rules: Vec<Rule>,
 }
 
+/// Localized name and description for a [`Transform`].
 #[derive(Debug, Clone)]
 pub struct TransformI18n {
+    /// ISO language code of the localization.
     pub language: &'static str,
+    /// Localized transform name.
     pub name: &'static str,
+    /// Optional localized description.
     pub description: Option<&'static str>,
 }
 
@@ -619,42 +713,63 @@ impl Display for DeinflectFnType {
         write!(f, "{self:?}")
     }
 }
-/// Holds every deinflect variant
+/// Holds every deinflect variant.
 #[derive(Debug, Clone, Copy, Derivative)]
 #[derivative(PartialEq, Eq)]
 pub enum DeinflectFnType {
+    /// Replace a trailing suffix using `inflected` / `deinflected`.
     GenericSuffix,
+    /// Replace a leading prefix using `inflected` / `deinflected`.
     GenericPrefix,
+    /// Replace an exact whole-word match using `inflected` / `deinflected`.
     GenericWholeWord,
+    /// English phrasal verb inflection builder.
     EnCreatePhrasalVerbInflection,
+    /// English phrasal verb with an interposed object.
     EnPhrasalVerbInterposedObjectRule,
+    /// Stem-changing rule parameterized by stem and ending regexes.
     GenericStemChange {
+        /// Inflected stem substring to replace.
         stem_from: &'static str,
+        /// Dictionary-form stem replacement.
         stem_to: &'static str,
-        // The regex pattern for the endings
-        // ending_re: &'static str,
+        /// Regex matching the inflected ending.
         #[derivative(PartialEq(compare_with = "partialeq_static_regex"))]
         ending_re: &'static Regex,
+        /// Dictionary-form ending replacement.
         ending_to: &'static str,
     },
+    /// Stem-changing rule with a special-cased prefix/stem override (e.g. Spanish *jugar*, *oler*).
     SpecialCasedStemChange {
+        /// Prefix triggering the special stem replacement.
         prefix: &'static str,
+        /// Special-case inflected stem.
         special_stem_from: &'static str,
+        /// Special-case dictionary stem.
         special_stem_to: &'static str,
+        /// Default inflected stem.
         default_stem_from: &'static str,
+        /// Default dictionary stem.
         default_stem_to: &'static str,
-        // ending_re: &'static str,
+        /// Regex matching the inflected ending.
         #[derivative(PartialEq(compare_with = "partialeq_static_regex"))]
         ending_re: &'static Regex,
+        /// Dictionary-form ending replacement.
         ending_to: &'static str,
     },
+    /// Spanish pronominal verb rule.
     Pronominal,
+    /// Spanish enclitic pronoun and accent stripping rule.
     EsStripEncliticAndAccent,
+    /// German separated verb prefix rule.
     DeSeparatedPrefix,
+    /// German basic past participle (`ge-`) rule.
     DeBasicPastParticiple,
+    /// German separable verb past participle (`-ge-`) rule.
     DeSeparablePastParticiple,
 }
 
+/// Compares two `&'static Regex` references by their pattern strings.
 pub fn partialeq_static_regex(x: &&'static Regex, y: &&'static Regex) -> bool {
     x.as_str() == y.as_str()
 }
@@ -663,11 +778,17 @@ pub fn partialeq_static_regex(x: &&'static Regex, y: &&'static Regex) -> bool {
 /// Provides `deinflect(&self, &str)` trait method
 /// Used in [`LanguageTransformer`]'s `.transform()` method
 pub trait RuleDeinflectFnTrait: 'static {
+    /// Returns the rule's [`RuleType`].
     fn rule_type(&self) -> RuleType;
+    /// Returns the rule's [`DeinflectFnType`] deinflection strategy.
     fn deinflect_fn_type(&self) -> DeinflectFnType;
+    /// Returns the inflected pattern string without a trailing `$` anchor.
     fn inflected(&self) -> &str;
+    /// Returns the literal affix string, if available.
     fn inflected_str(&self) -> Option<&str>;
+    /// Returns the compiled `is_inflected` regular expression.
     fn is_inflected_regex(&self) -> &Regex;
+    /// Returns the replacement string used by generic rules.
     fn deinflected(&self) -> &str;
 
     /// Fast literal match for Suffix, Prefix, and WholeWord rules when `inflected_str` is present,
@@ -856,6 +977,7 @@ pub trait RuleDeinflectFnTrait: 'static {
     //     format!("{base}{deinflected_suffix}")
     // }
 
+    /// Replaces a matching trailing suffix on `text` with `self.deinflected()`.
     fn deinflect_generic_suffix(&self, text: &str) -> String {
         let deinflected_suffix = self.deinflected();
         if let Some(inflected_literal_suffix) = self.inflected_str() {
@@ -868,6 +990,7 @@ pub trait RuleDeinflectFnTrait: 'static {
         regex.replace(text, deinflected_suffix).to_string()
     }
 
+    /// Replaces a matching leading prefix on `text` with `self.deinflected()`.
     fn deinflect_generic_prefix(&self, text: &str) -> String {
         let deinflected_prefix = self.deinflected();
         // GET THE LITERAL PREFIX HERE
@@ -928,6 +1051,7 @@ fn regex_default() -> Regex {
     Regex::new(r"\d").unwrap()
 }
 
+/// Legacy type alias for [`Rule`].
 pub type SuffixRule = Rule;
 
 // #[derive(Debug, Clone)]
@@ -1010,25 +1134,32 @@ mod suffix_rule {
     use fancy_regex::Regex;
 }
 
+/// Shared boxed deinflection closure type.
 pub type DeinflectFn = Arc<dyn Fn(&str) -> String>;
 
+/// A single deinflection rule belonging to a [`Transform`].
 #[derive(Debug, Clone, Derivative)]
 #[derivative(PartialEq)]
 pub struct Rule {
+    /// How this rule matches text (suffix, prefix, whole word, or custom).
     pub rule_type: RuleType,
-    /// If evaluates true, will try to deinflect
+    /// If this regex evaluates to `true`, deinflection will be attempted.
     //#[derivative(PartialEq = "ignore")]
     #[derivative(PartialEq(compare_with = "partialeq_regex"))]
     pub is_inflected: Regex,
-    /// the regex str without any regex in it
+    /// Literal affix string without regex anchors/metacharacters, if available.
     pub inflected_str: Option<String>,
-    // if type is SuffixRule will be Some,
+    /// Target replacement string for generic suffix/prefix/whole-word rules.
     pub deinflected: Option<&'static str>,
+    /// Deinflection strategy to apply when the rule matches.
     pub deinflect_fn: DeinflectFnType,
+    /// Condition names required on the input text.
     pub conditions_in: &'static [&'static str],
+    /// Condition names produced on the deinflected output text.
     pub conditions_out: &'static [&'static str],
 }
 
+/// Compares two [`Regex`] instances by their pattern strings.
 pub fn partialeq_regex(x: &Regex, y: &Regex) -> bool {
     let xstr = x.as_str();
     let ystr = y.as_str();
@@ -1090,18 +1221,26 @@ impl RuleDeinflectFnTrait for Rule {
 //     }
 // }
 
+/// Localized display name for a [`Condition`].
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct RuleI18n {
+    /// ISO language code of the localization.
     pub language: &'static str,
+    /// Localized condition name.
     pub name: &'static str,
 }
 
+/// Classification of how a [`Rule`] matches candidate text.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
 pub enum RuleType {
+    /// Matches at the end of a word.
     Suffix,
+    /// Matches at the start of a word.
     Prefix,
+    /// Matches the entire word.
     WholeWord,
+    /// Uses a custom regex/deinflection strategy.
     Other,
 }
 

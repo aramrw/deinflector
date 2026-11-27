@@ -1,3 +1,6 @@
+//! General-purpose text processors shared across multiple languages
+//! (capitalization, diacritic removal, and CJK radical normalization).
+
 use fancy_regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
@@ -6,6 +9,7 @@ use crate::{
     language_d::{TextProcessor, TextProcessorSetting},
 };
 
+/// Standard boolean option list (`[false, true]`) used by toggleable text processors.
 pub const BASIC_TEXT_PROCESSOR_OPTIONS: &[TextProcessorSetting] = &[
     TextProcessorSetting::Bool(false),
     TextProcessorSetting::Bool(true),
@@ -25,6 +29,7 @@ fn remove_alphabetic_diacritics(text: &str, setting: TextProcessorSetting) -> St
     }
 }
 
+/// Helper function for [`DECAPITALIZE`] that lowercases `text` when enabled.
 pub fn decapitalize_helper(text: &str, setting: TextProcessorSetting) -> String {
     if matches!(setting, TextProcessorSetting::Bool(true)) {
         text.to_lowercase()
@@ -33,6 +38,7 @@ pub fn decapitalize_helper(text: &str, setting: TextProcessorSetting) -> String 
     }
 }
 
+/// Text processor that converts all characters to lowercase.
 pub const DECAPITALIZE: TextProcessor = TextProcessor {
     name: "Decapitalize Text",
     description: "CAPITALIZED TEXT → capitalized text",
@@ -40,6 +46,7 @@ pub const DECAPITALIZE: TextProcessor = TextProcessor {
     process: decapitalize_helper,
 };
 
+/// Helper function for [`CAPITALIZE_FIRST_LETTER`] that uppercases the first ASCII byte when enabled.
 pub fn capitalize_first_letter_helper(text: &str, setting: TextProcessorSetting) -> String {
     if matches!(setting, TextProcessorSetting::Bool(true)) {
         let mut str = text.to_owned();
@@ -51,6 +58,7 @@ pub fn capitalize_first_letter_helper(text: &str, setting: TextProcessorSetting)
     text.to_owned()
 }
 
+/// Text processor that capitalizes the first letter of the input text.
 pub const CAPITALIZE_FIRST_LETTER: TextProcessor = TextProcessor {
     name: "Capitalize First Letter",
     description: "lowercase text → Lowercase text",
@@ -58,6 +66,7 @@ pub const CAPITALIZE_FIRST_LETTER: TextProcessor = TextProcessor {
     process: capitalize_first_letter_helper,
 };
 
+/// Text processor that strips combining diacritical marks (`U+0300..=U+036F`) via NFD normalization.
 pub const REMOVE_ALPHABETIC_DIACRITICS: TextProcessor = TextProcessor {
     name: "Remove Alphabetic Diacritics",
     description: "ἄήé → αηe",
@@ -65,6 +74,7 @@ pub const REMOVE_ALPHABETIC_DIACRITICS: TextProcessor = TextProcessor {
     process: remove_alphabetic_diacritics,
 };
 
+/// Normalizes CJK radical and stroke characters in `text` to standard ideographs using NFKD.
 pub fn normalize_radicals(text: &str) -> String {
     text.chars()
         .map(|c| {
@@ -86,6 +96,7 @@ fn normalize_radical_characters_helper(text: &str, setting: TextProcessorSetting
     text.to_owned()
 }
 
+/// Text processor that normalizes CJK radical characters (e.g. `⼀` → `一`).
 pub const NORMALIZE_RADICAL_CHARACTERS: TextProcessor = TextProcessor {
     name: "Normalize radical characters",
     description: "⼀ → 一 (U+2F00 → U+4E00)",

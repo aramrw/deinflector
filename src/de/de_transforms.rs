@@ -1,3 +1,5 @@
+//! German (`de`) deinflection rules, conditions, and separable prefix list.
+
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
@@ -11,6 +13,7 @@ use crate::{
     transforms::{generic_stem_change_rule, inflection},
 };
 
+/// German separable verb prefixes used when matching and deinflecting split verbs.
 pub const SEPARABLE_PREFIXES: &[&str] = &[
     "ab", "an", "auf", "aus", "auseinander", "bei", "da", "dabei", "dar", "daran", "dazwischen",
     "durch", "ein", "empor", "entgegen", "entlang", "entzwei", "fehl", "fern", "fest", "fort",
@@ -23,6 +26,7 @@ pub const SEPARABLE_PREFIXES: &[&str] = &[
 
 const GERMAN_LETTERS: &str = "a-zA-ZäöüßÄÖÜẞ";
 
+/// Static [`LanguageTransformDescriptor`] for German (`"de"`).
 pub static GERMAN_TRANSFORMS_DESCRIPTOR: LazyLock<LanguageTransformDescriptor> =
     LazyLock::new(|| LanguageTransformDescriptor {
         language: "de",
@@ -30,6 +34,7 @@ pub static GERMAN_TRANSFORMS_DESCRIPTOR: LazyLock<LanguageTransformDescriptor> =
         transforms: &DE_TRANSFORMS_MAP,
     });
 
+/// German grammatical conditions map.
 pub static DE_CONDITIONS_MAP: LazyLock<ConditionMap> = LazyLock::new(|| {
     ConditionMap(IndexMap::from([
         (

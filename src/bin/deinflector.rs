@@ -1,3 +1,8 @@
+//! CLI and JSON-lines server binary for `deinflector`.
+//!
+//! Supports single-word deinflection, sentence token matching against a target
+//! dictionary form, and a persistent `serve` mode over stdin/stdout.
+
 use std::collections::{HashSet, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::process;
@@ -135,6 +140,38 @@ fn expand_target_forms(lang: &str, target: &str) -> HashSet<String> {
             _ => None,
         } {
             forms.insert(base.to_string());
+        }
+        // Unambiguous spoken German contractions (`irgendetwas` <-> `irgendwas`, `darauf` <-> `drauf`, etc.).
+        let spoken_variants: &[&str] = match lower.as_str() {
+            "irgendetwas" => &["irgendwas"],
+            "irgendwas" => &["irgendetwas"],
+            "heraus" | "hinaus" => &["raus"],
+            "raus" => &["heraus", "hinaus"],
+            "herein" | "hinein" => &["rein"],
+            "herauf" | "hinauf" => &["rauf"],
+            "rauf" => &["herauf", "hinauf"],
+            "herunter" | "hinunter" => &["runter"],
+            "runter" => &["herunter", "hinunter"],
+            "herüber" | "hinüber" => &["rüber"],
+            "rüber" => &["herüber", "hinüber"],
+            "daran" => &["dran"],
+            "dran" => &["daran"],
+            "darauf" => &["drauf"],
+            "drauf" => &["darauf"],
+            "daraus" => &["draus"],
+            "draus" => &["daraus"],
+            "darin" => &["drin"],
+            "drin" => &["darin"],
+            "darüber" => &["drüber"],
+            "drüber" => &["darüber"],
+            "darum" => &["drum"],
+            "drum" => &["darum"],
+            "darunter" => &["drunter"],
+            "drunter" => &["darunter"],
+            _ => &[],
+        };
+        for &variant in spoken_variants {
+            forms.insert(variant.to_string());
         }
     }
     forms
@@ -765,6 +802,18 @@ mod tests {
                 Some(&to_strings(&[" ", " ", " ", "."])),
             ),
             vec![2]
+        );
+
+        // "Irgendwas stimmt nicht mit mir." -> irgendetwas (spoken contraction)
+        assert_eq!(
+            find_matched_token_indices_with_separators(
+                &mlt,
+                "de",
+                "irgendetwas",
+                &to_strings(&["Irgendwas", "stimmt", "nicht", "mit", "mir"]),
+                Some(&to_strings(&[" ", " ", " ", " ", "."])),
+            ),
+            vec![0]
         );
 
         // "Er hört Musik auf dem Bett." -> should NOT match preposition `auf`

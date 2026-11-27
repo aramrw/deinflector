@@ -60,11 +60,16 @@ pub(crate) enum HasTermReasonsError {
     },
 }
 
+/// Irregular Japanese verb suffixes used to generate `いく`/`行く` te/ta-form rules.
 #[derive(Debug)]
 pub enum IrregularVerbSuffix {
+    /// `-て` conjunctive/te-form suffix.
     て,
+    /// `-た` past tense suffix.
     た,
+    /// `-たら` conditional suffix.
     たら,
+    /// `-たり` representative/alternative suffix.
     たり,
 }
 
@@ -74,6 +79,7 @@ impl std::fmt::Display for IrregularVerbSuffix {
     }
 }
 
+/// Generates irregular verb inflection rules for `行く`-class verbs and `問う`/`請う` with `suffix`.
 pub fn irregular_verb_inflections(
     suffix: IrregularVerbSuffix,
     conditions_in: &'static [&'static str],
@@ -1465,6 +1471,7 @@ pub(crate) const FU_VERB_TE_CONJUGATIONS: [[&str; 2]; 3] = [
   ["たゆたう", "たゆとう"]
 ];
 
+/// Static [`LanguageTransformDescriptor`] for Japanese (`"ja"`).
 pub static JAPANESE_TRANSFORMS_DESCRIPTOR: LazyLock<LanguageTransformDescriptor> =
     LazyLock::new(|| LanguageTransformDescriptor {
         language: "ja",
@@ -1592,6 +1599,7 @@ pub(crate) fn has_term_reasons(
     })
 }
 
+/// Japanese grammatical transforms map.
 pub static JP_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
     TransformMap(IndexMap::from([
         (

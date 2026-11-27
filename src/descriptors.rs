@@ -1,3 +1,5 @@
+//! Static language descriptors, processor registries, and the global [`LANGUAGE_DESCRIPTOR_MAP`](crate::descriptors::LANGUAGE_DESCRIPTOR_MAP).
+
 use indexmap::IndexMap;
 use std::{collections::HashMap, sync::LazyLock};
 use unicode_segmentation::UnicodeSegmentation;
@@ -22,20 +24,30 @@ use crate::{
     transformer::LanguageTransformDescriptor,
 };
 
+/// Splits `text` into Unicode extended grapheme clusters.
 pub fn collect_graphemes(text: &str) -> Vec<&str> {
     text.graphemes(true).collect::<Vec<&str>>()
 }
 
 type IsTextLookupWorthyFP = fn(text: &str) -> bool;
 
+/// Complete language configuration descriptor, including processors, normalizers, and transforms.
 pub struct LanguageDescriptor {
+    /// Primary ISO 639-1/639-3 code used by Yomitan (e.g. `"ja"`, `"yue"`).
     pub iso: &'static str,
+    /// ISO 639-3 three-letter code (e.g. `"jpn"`).
     pub iso639_3: &'static str,
+    /// Human-readable language name.
     pub name: &'static str,
+    /// Representative example text in the language.
     pub example_text: &'static str,
+    /// Optional predicate indicating whether a string is worth looking up in this language.
     pub is_text_lookup_worthy: Option<IsTextLookupWorthyFP>,
+    /// Optional function to normalize readings (e.g. pinyin tone normalization for Chinese).
     pub reading_normalizer: Option<ReadingNormalizer>,
+    /// Pre- and post-processors configured for this language.
     pub text_processors: PreAndPostProcessors,
+    /// Optional deinflection transform descriptor for this language.
     pub language_transforms: Option<&'static LanguageTransformDescriptor>,
 }
 
@@ -47,43 +59,62 @@ pub struct AllLanguageTextProcessors {
     en: PreAndPostProcessors,
 }
 
+/// Pre- and post-processor lists for a language.
 #[derive(Debug, Clone, Default)]
 pub struct PreAndPostProcessors {
+    /// Preprocessors applied before dictionary lookup.
     pub pre: Vec<TextProcessorWithId>,
+    /// Postprocessors applied after dictionary lookup.
     pub post: Vec<TextProcessorWithId>,
 }
 
+/// Pre- and post-processor lists paired with their identifier strings.
 #[derive(Debug, Clone)]
 pub struct PreAndPostProcessorsWithId {
+    /// Preprocessors with IDs.
     pub pre: Vec<TextProcessorWithId>,
+    /// Postprocessors with IDs.
     pub post: Vec<TextProcessorWithId>,
 }
 
+/// Language-specific preprocessor bundles.
 #[derive(Debug, Clone)]
 pub enum PreProcessors {
+    /// Japanese preprocessors.
     Ja(Box<JapanesePreProcessors>),
+    /// English capitalization preprocessors.
     En(CapitalizationPreProcessors),
 }
+
+/// Language-specific postprocessor bundles.
 #[derive(Debug, Clone)]
 pub enum PostProcessors {
+    /// No postprocessors configured.
     None,
 }
+
+/// Preprocessor bundles with explicit IDs.
 #[derive(Debug, Clone)]
 pub enum PreProcessorsWithId {
+    /// No preprocessors configured.
     None,
 }
+
+/// Postprocessor bundles with explicit IDs.
 #[derive(Debug, Clone)]
 pub enum PostProcessorsWithId {
+    /// No postprocessors configured.
     None,
 }
 
 //type TextProcessorDescriptor<T, F> = HashMap<String, TextProcessor<T, F>>;
 
+/// Preprocessors for toggling capitalization on Latin-script text.
 #[derive(Debug, Clone)]
 pub struct CapitalizationPreProcessors {
-    /// <bool, bool>
+    /// Lowercase all characters (`<bool, bool>`).
     pub decapitalize: TextProcessor,
-    /// <bool, bool>
+    /// Capitalize the first character (`<bool, bool>`).
     pub capitalize_first_letter: TextProcessor,
 }
 
@@ -93,17 +124,20 @@ struct AlphabeticDiacriticsProcessor {
     pub remove_alphabetic_diacritics: TextProcessor,
 }
 
+/// Bundle of Japanese-specific text preprocessors.
 #[derive(Debug, Clone)]
 pub struct JapanesePreProcessors {
-    /// <bool, bool>
+    /// Convert halfwidth katakana to fullwidth (`<bool, bool>`).
     pub convert_half_width_characters: TextProcessor,
-    /// <bool, bool>
+    /// Convert romaji to hiragana (`<bool, bool>`).
     pub alphabetic_to_hiragana: TextProcessor,
-    /// <bool, bool>
+    /// Normalize combining dakuten/handakuten marks (`<bool, bool>`).
     pub normalize_combining_characters: TextProcessor,
+    /// Convert between fullwidth and normal ASCII alphanumerics.
     pub alphanumeric_width_variants: BidirectionalConversionPreProcessor,
+    /// Convert between hiragana and katakana.
     pub convert_hiragana_to_katakana: BidirectionalConversionPreProcessor,
-    /// <[bool; 2], [bool; 2]>
+    /// Collapse emphatic character repetitions (`<[bool; 2], [bool; 2]>`).
     pub collapse_emphatic_sequences: TextProcessor,
 }
 
@@ -112,6 +146,7 @@ pub struct JapanesePreProcessors {
 //     pub decapitalize: TextProcessor<bool, bool>,
 // }
 
+/// Global registry mapping ISO language codes to their [`LanguageDescriptor`].
 pub static LANGUAGE_DESCRIPTOR_MAP: LazyLock<IndexMap<&str, LanguageDescriptor>> =
     LazyLock::new(|| {
         IndexMap::from([

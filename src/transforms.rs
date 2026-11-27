@@ -1,7 +1,14 @@
+//! Helper constructors for building [`Rule`](crate::transformer::Rule) values used in language transform descriptors.
+
 use crate::transformer::{DeinflectFnType, Rule, RuleType, SuffixRule};
 use fancy_regex::Regex;
 use std::sync::Arc;
 
+/// Builds a [`Rule`] for a suffix, prefix, or whole-word inflection.
+///
+/// # Panics
+///
+/// Panics if `rule_type` is [`RuleType::Other`] or if `inflected` produces an invalid regex.
 pub fn inflection(
     inflected: &str,
     deinflected: &'static str,
