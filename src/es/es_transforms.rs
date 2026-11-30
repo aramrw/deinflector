@@ -13,14 +13,14 @@ use crate::{
 };
 
 static REFLEXIVE_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(me|te|se|nos|os)\s+(\w+)(ar|er|ir)\b").unwrap());
+    LazyLock::new(|| Regex::new(r"^(me|te|se|nos|os)\s+(\w+)(ar|er|ir)$").unwrap());
 
 static ES_ACCENTED_DOUBLE_ENCLITIC_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(.+[áéíóú][^áéíóú]*)(?:me|te|se|nos|os)(?:lo|la|los|las)$").unwrap()
+    Regex::new(r"^(\S+[áéíóú][^áéíóú\s]*)(?:me|te|se|nos|os)(?:lo|la|los|las)$").unwrap()
 });
 
 static ES_ACCENTED_SINGLE_ENCLITIC_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(.+[áéíóú][^áéíóú]*)(?:me|te|se|nos|os|lo|la|los|las|le|les)$").unwrap()
+    Regex::new(r"^(\S+[áéíóú][^áéíóú\s]*)(?:me|te|se|nos|os|lo|la|los|las|le|les)$").unwrap()
 });
 
 static ES_SHORT_IMPERATIVE_ENCLITIC_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
@@ -1120,7 +1120,7 @@ static ES_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                     deinflected: None,
                     // Use a custom deinflect function
                     deinflect_fn: DeinflectFnType::Pronominal,
-                    inflected_str: Some(r"\b(me|te|se|nos|os)\s+(\w+)(ar|er|ir)\b".to_string()),
+                    inflected_str: Some(r"^(me|te|se|nos|os)\s+(\w+)(ar|er|ir)$".to_string()),
                     conditions_in: &["v"],
                     conditions_out: &["v"],
                 }],
@@ -1958,5 +1958,61 @@ mod estransforms {
                 }
             }
         }
+    }
+
+    #[test]
+    fn pronominal_does_not_drop_surrounding_words() {
+        let mut lt = LanguageTransformer::new();
+        lt.add_descriptor(&SPANISH_TRANSFORMS_DESCRIPTOR).unwrap();
+
+        let rehusando_me_seria = lt.transform("rehusando me sería");
+        assert!(
+            !rehusando_me_seria
+                .iter()
+                .any(|res| res.text == "serse" || res.text == "ser"),
+            "unexpectedly dropped surrounding words: {rehusando_me_seria:?}"
+        );
+
+        let no_me_despertar = lt.transform("no me despertar");
+        assert!(
+            !no_me_despertar
+                .iter()
+                .any(|res| res.text == "despertarse"),
+            "unexpectedly dropped leading word: {no_me_despertar:?}"
+        );
+
+        let me_despertar_manana = lt.transform("me despertar mañana");
+        assert!(
+            !me_despertar_manana
+                .iter()
+                .any(|res| res.text == "despertarse"),
+            "unexpectedly dropped trailing word: {me_despertar_manana:?}"
+        );
+
+        has_term_reasons(
+            &lt,
+            "me sería",
+            "serse",
+            Some("v"),
+            Some(&["pronominal", "conditional"]),
+        )
+        .unwrap();
+
+        has_term_reasons(
+            &lt,
+            "rehusando",
+            "rehusar",
+            Some("v"),
+            Some(&["progressive"]),
+        )
+        .unwrap();
+
+        let rehusando_diselo = lt.transform("rehusando díselo");
+        assert!(
+            !rehusando_diselo
+                .iter()
+                .any(|res| res.text == "di" || res.text == "decir"),
+            "unexpectedly matched enclitic across whitespace: {rehusando_diselo:?}"
+        );
     }
 }
