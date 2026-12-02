@@ -12,7 +12,7 @@ use crate::{
     ja::ja_transforms::{LanguageTransformerTestCase, TransformTest},
     transformer::{
         Condition, ConditionMap, DeinflectFnType, LanguageTransformDescriptor, Rule,
-        RuleDeinflectFnTrait, RuleType, SuffixRule, Transform, TransformMap,
+        RuleDeinflectFnTrait, RuleMatcher, RuleType, SuffixRule, Transform, TransformMap,
     },
     transforms::inflection,
 };
@@ -44,120 +44,30 @@ fn doubled_consonant_inflection<'a: 'static>(
 #[test]
 fn double_consonant_inflection() {
     use pretty_assertions::assert_eq as passert_eq;
-    let expected: &[Rule] = &[
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("bbing$").unwrap(),
-            inflected_str: Some("bbing".to_string()),
-            deinflected: Some("b"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("dding$").unwrap(),
-            inflected_str: Some("dding".to_string()),
-            deinflected: Some("d"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("gging$").unwrap(),
-            inflected_str: Some("gging".to_string()),
-            deinflected: Some("g"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("kking$").unwrap(),
-            inflected_str: Some("kking".to_string()),
-            deinflected: Some("k"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("lling$").unwrap(),
-            inflected_str: Some("lling".to_string()),
-            deinflected: Some("l"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("mming$").unwrap(),
-            inflected_str: Some("mming".to_string()),
-            deinflected: Some("m"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("nning$").unwrap(),
-            inflected_str: Some("nning".to_string()),
-            deinflected: Some("n"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("pping$").unwrap(),
-            inflected_str: Some("pping".to_string()),
-            deinflected: Some("p"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("rring$").unwrap(),
-            inflected_str: Some("rring".to_string()),
-            deinflected: Some("r"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("ssing$").unwrap(),
-            inflected_str: Some("ssing".to_string()),
-            deinflected: Some("s"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("tting$").unwrap(),
-            inflected_str: Some("tting".to_string()),
-            deinflected: Some("t"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        Rule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("zzing$").unwrap(),
-            inflected_str: Some("zzing".to_string()),
-            deinflected: Some("z"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
+    let mk = |sfx: &str, de: &'static str| Rule {
+        rule_type: RuleType::Suffix,
+        matcher: RuleMatcher::Suffix(sfx.into()),
+        inflected_str: Some(sfx.into()),
+        deinflected: Some(de),
+        deinflect_fn: DeinflectFnType::GenericSuffix,
+        conditions_in: &["v"],
+        conditions_out: &["v"],
+    };
+    let expected = vec![
+        mk("bbing", "b"),
+        mk("dding", "d"),
+        mk("gging", "g"),
+        mk("kking", "k"),
+        mk("lling", "l"),
+        mk("mming", "m"),
+        mk("nning", "n"),
+        mk("pping", "p"),
+        mk("rring", "r"),
+        mk("ssing", "s"),
+        mk("tting", "t"),
+        mk("zzing", "z"),
     ];
-    let result: Vec<Rule> = doubled_consonant_inflection("bdgklmnprstz", "ing", &["v"], &["v"])
-        .into_iter()
-        .map(|sr| sr.into())
-        .collect();
+    let result: Vec<Rule> = doubled_consonant_inflection("bdgklmnprstz", "ing", &["v"], &["v"]);
     passert_eq!(result, expected);
 }
 
@@ -204,154 +114,35 @@ pub static ING_SUFFIX_INFLECTIONS: LazyLock<Vec<SuffixRule>> = LazyLock::new(|| 
 #[test]
 fn ing_suffix_inflections() {
     use pretty_assertions::assert_eq as passert_eq;
-    let expected: &[SuffixRule] = &[
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("ing$").unwrap(),
-            inflected_str: Some("ing".to_string()), // Added
-            deinflected: Some(""),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("ing$").unwrap(),
-            inflected_str: Some("ing".to_string()), // Added
-            deinflected: Some("e"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("ying$").unwrap(),
-            inflected_str: Some("ying".to_string()), // Added
-            deinflected: Some("ie"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("cking$").unwrap(),
-            inflected_str: Some("cking".to_string()), // Added
-            deinflected: Some("c"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("bbing$").unwrap(),
-            inflected_str: Some("bbing".to_string()), // Added
-            deinflected: Some("b"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("dding$").unwrap(),
-            inflected_str: Some("dding".to_string()), // Added
-            deinflected: Some("d"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("gging$").unwrap(),
-            inflected_str: Some("gging".to_string()), // Added
-            deinflected: Some("g"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("kking$").unwrap(),
-            inflected_str: Some("kking".to_string()), // Added
-            deinflected: Some("k"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("lling$").unwrap(),
-            inflected_str: Some("lling".to_string()), // Added
-            deinflected: Some("l"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("mming$").unwrap(),
-            inflected_str: Some("mming".to_string()), // Added
-            deinflected: Some("m"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("nning$").unwrap(),
-            inflected_str: Some("nning".to_string()), // Added
-            deinflected: Some("n"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("pping$").unwrap(),
-            inflected_str: Some("pping".to_string()), // Added
-            deinflected: Some("p"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("rring$").unwrap(),
-            inflected_str: Some("rring".to_string()), // Added
-            deinflected: Some("r"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("ssing$").unwrap(),
-            inflected_str: Some("ssing".to_string()), // Added
-            deinflected: Some("s"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("tting$").unwrap(),
-            inflected_str: Some("tting".to_string()), // Added
-            deinflected: Some("t"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
-        SuffixRule {
-            rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("zzing$").unwrap(),
-            inflected_str: Some("zzing".to_string()), // Added
-            deinflected: Some("z"),
-            deinflect_fn: DeinflectFnType::GenericSuffix,
-            conditions_in: &["v"],
-            conditions_out: &["v"],
-        },
+    let mk = |sfx: &str, de: &'static str| SuffixRule {
+        rule_type: RuleType::Suffix,
+        matcher: RuleMatcher::Suffix(sfx.into()),
+        inflected_str: Some(sfx.into()),
+        deinflected: Some(de),
+        deinflect_fn: DeinflectFnType::GenericSuffix,
+        conditions_in: &["v"],
+        conditions_out: &["v"],
+    };
+    let expected = vec![
+        mk("ing", ""),
+        mk("ing", "e"),
+        mk("ying", "ie"),
+        mk("cking", "c"),
+        mk("bbing", "b"),
+        mk("dding", "d"),
+        mk("gging", "g"),
+        mk("kking", "k"),
+        mk("lling", "l"),
+        mk("mming", "m"),
+        mk("nning", "n"),
+        mk("pping", "p"),
+        mk("rring", "r"),
+        mk("ssing", "s"),
+        mk("tting", "t"),
+        mk("zzing", "z"),
     ];
 
-    passert_eq!(&*ING_SUFFIX_INFLECTIONS, expected);
+    passert_eq!(&*ING_SUFFIX_INFLECTIONS, &expected);
 
     let test_words = [
         ("walking", "walk"),
@@ -374,7 +165,7 @@ fn ing_suffix_inflections() {
     for (rule, (inflected, expected_deinflected)) in
         ING_SUFFIX_INFLECTIONS.iter().zip(test_words.iter())
     {
-        assert!(rule.is_inflected.is_match(inflected).unwrap());
+        assert!(rule.matches_text(inflected));
         passert_eq!(rule.deinflect(inflected), *expected_deinflected);
     }
 }
@@ -416,11 +207,13 @@ pub static PHRASAL_VERB_WORD_DISJUNCTION: LazyLock<String> = LazyLock::new(|| {
 /// https://github.com/yomidevs/yomitan/blob/4427bcf3c2de3d294b9a82aac2f97d6e72c2706c/ext/js/language/en/english-transforms.js#L72
 pub static PHRASAL_VERB_INTERPOSED_OBJECT_RULE: LazyLock<Rule> = LazyLock::new(|| Rule {
     rule_type: RuleType::Other,
-    is_inflected: fancy_regex::Regex::new(&format!(
-        r"^\w* (?:(?!\b({})\b).)+ (?:{})",
-        &*PHRASAL_VERB_WORD_DISJUNCTION, &*PARTICLES_DISJUNCTION
-    ))
-    .unwrap(),
+    matcher: RuleMatcher::Regex(
+        fancy_regex::Regex::new(&format!(
+            r"^\w* (?:(?!\b({})\b).)+ (?:{})",
+            &*PHRASAL_VERB_WORD_DISJUNCTION, &*PARTICLES_DISJUNCTION
+        ))
+        .unwrap(),
+    ),
     inflected_str: None,
     // deinflected is not necessary for this fn
     deinflected: None,
@@ -434,9 +227,11 @@ fn test_phrasal_verb_interposed_object_rule() {
     use pretty_assertions::assert_eq as passert_eq;
     let expected = Rule {
         rule_type: RuleType::Other,
-        is_inflected: Regex::from_str(
-            r"^\w* (?:(?!\b(aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)\b).)+ (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without)"
-        ).unwrap(),
+        matcher: RuleMatcher::Regex(
+            Regex::from_str(
+                r"^\w* (?:(?!\b(aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)\b).)+ (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without)"
+            ).unwrap(),
+        ),
         inflected_str: None,
         deinflected: None,
         deinflect_fn: DeinflectFnType::EnPhrasalVerbInterposedObjectRule,
@@ -454,15 +249,17 @@ fn test_phrasal_verb_interposed_object_rule() {
 /// has deinflect_fn type of: [`DeinflectFnType::EnCreatePhrasalVerbInflection`]
 /// only used in english
 fn create_phrasal_verb_inflection(inflected: String, deinflected: &'static str) -> Rule {
-    let is_inflected = Regex::new(&format!(
-        r"^\w*{} (?:{})",
-        inflected, &*PHRASAL_VERB_WORD_DISJUNCTION
-    ))
-    .unwrap();
+    let matcher = RuleMatcher::Regex(
+        Regex::new(&format!(
+            r"^\w*{} (?:{})",
+            inflected, &*PHRASAL_VERB_WORD_DISJUNCTION
+        ))
+        .unwrap(),
+    );
     Rule {
         rule_type: RuleType::Other,
-        is_inflected,
-        inflected_str: Some(inflected),
+        matcher,
+        inflected_str: Some(inflected.into()),
         deinflected: Some(deinflected),
         deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
         conditions_in: &["v"],
@@ -476,11 +273,8 @@ fn create_phrasal_verb_inflections_from_suffix_inflections(
     source_rules
         .iter()
         .flat_map(|sr| {
-            // remove trailing '$' from is_inflected
-            let inflected_suffix = sr.is_inflected.as_str().replace('$', "");
-            // let deinflected_suffix = sr.deinflected;
+            let inflected_suffix = sr.matcher.pattern_str().to_string();
             let deinflected_suffix = sr.deinflected.unwrap_or("");
-            // create verb inflection based on suffixes
             vec![create_phrasal_verb_inflection(
                 inflected_suffix,
                 deinflected_suffix,
@@ -491,178 +285,40 @@ fn create_phrasal_verb_inflections_from_suffix_inflections(
 
 #[test]
 fn test_create_phrasal_verb_inflections_from_suffix_inflections() {
+    let mk = |inflected: &str, deinflected: &'static str| Rule {
+        rule_type: RuleType::Other,
+        matcher: RuleMatcher::Regex(
+            Regex::new(&format!(
+                r"^\w*{inflected} (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)"
+            ))
+            .unwrap(),
+        ),
+        inflected_str: Some(inflected.into()),
+        deinflected: Some(deinflected),
+        deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
+        conditions_in: &["v"],
+        conditions_out: &["v_phr"],
+    };
     let tests = vec![
-        Rule {
-            rule_type: RuleType::Other,
-            is_inflected: Regex::new(r"^\w*ed (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("ed".to_string()),
-            deinflected: Some(""),
-            deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-            conditions_in: &["v"],
-            conditions_out: &["v_phr"],
-        },
-        Rule {
-            rule_type: RuleType::Other,
-            is_inflected: Regex::new(r"^\w*ed (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("ed".to_string()),
-            deinflected: Some("e"),
-            deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-            conditions_in: &["v"],
-            conditions_out: &["v_phr"],
-        },
-        Rule {
-            rule_type: RuleType::Other,
-            is_inflected: Regex::new(r"^\w*ied (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("ied".to_string()),
-            deinflected: Some("y"),
-            deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-            conditions_in: &["v"],
-            conditions_out: &["v_phr"],
-        },
-        Rule {
-            rule_type: RuleType::Other,
-            is_inflected: Regex::new(r"^\w*cked (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("cked".to_string()),
-            deinflected: Some("c"),
-            deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-            conditions_in: &["v"],
-            conditions_out: &["v_phr"],
-        },
-        Rule {
-            rule_type: RuleType::Other,
-            is_inflected: Regex::new(r"^\w*bbed (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("bbed".to_string()),
-            deinflected: Some("b"),
-            deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-            conditions_in: &["v"],
-            conditions_out: &["v_phr"],
-        },
-        Rule {
-            rule_type: RuleType::Other,
-            is_inflected: Regex::new(r"^\w*dded (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("dded".to_string()),
-            deinflected: Some("d"),
-            deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-            conditions_in: &["v"],
-            conditions_out: &["v_phr"],
-        },
-        Rule {
-            rule_type: RuleType::Other,
-            is_inflected: Regex::new(r"^\w*gged (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("gged".to_string()),
-            deinflected: Some("g"),
-            deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-            conditions_in: &["v"],
-            conditions_out: &["v_phr"],
-},
-        Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*kked (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("kked".to_string()),
-    deinflected: Some("k"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
-Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*lled (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("lled".to_string()),
-    deinflected: Some("l"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
-Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*mmed (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("mmed".to_string()),
-    deinflected: Some("m"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
-Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*nned (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("nned".to_string()),
-    deinflected: Some("n"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
-Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*pped (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("pped".to_string()),
-    deinflected: Some("p"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
-Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*rred (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("rred".to_string()),
-    deinflected: Some("r"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
-Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*ssed (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("ssed".to_string()),
-    deinflected: Some("s"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
-Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*tted (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("tted".to_string()),
-    deinflected: Some("t"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
-Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*zzed (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("zzed".to_string()),
-    deinflected: Some("z"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
-Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*laid (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("laid".to_string()),
-    deinflected: Some("lay"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
-Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*paid (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("paid".to_string()),
-    deinflected: Some("pay"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
-Rule {
-    rule_type: RuleType::Other,
-    is_inflected: Regex::new(r"^\w*said (?:aboard|about|above|across|ahead|alongside|apart|around|aside|astray|away|back|before|behind|below|beneath|besides|between|beyond|by|close|down|east|west|north|south|eastward|westward|northward|southward|forward|backward|backwards|forwards|home|in|inside|instead|near|off|on|opposite|out|outside|over|overhead|past|round|since|through|throughout|together|under|underneath|up|within|without|aback|after|against|along|among|as|at|even|for|forth|from|into|of|onto|open|to|toward|towards|upon|way|with)").unwrap(),
-            inflected_str: Some("said".to_string()),
-    deinflected: Some("say"),
-    deinflect_fn: DeinflectFnType::EnCreatePhrasalVerbInflection,
-    conditions_in: &["v"],
-    conditions_out: &["v_phr"],
-},
+        mk("ed", ""),
+        mk("ed", "e"),
+        mk("ied", "y"),
+        mk("cked", "c"),
+        mk("bbed", "b"),
+        mk("dded", "d"),
+        mk("gged", "g"),
+        mk("kked", "k"),
+        mk("lled", "l"),
+        mk("mmed", "m"),
+        mk("nned", "n"),
+        mk("pped", "p"),
+        mk("rred", "r"),
+        mk("ssed", "s"),
+        mk("tted", "t"),
+        mk("zzed", "z"),
+        mk("laid", "lay"),
+        mk("paid", "pay"),
+        mk("said", "say"),
     ];
     let res = create_phrasal_verb_inflections_from_suffix_inflections(&PAST_SUFFIX_INFLECTIONS);
     assert_eq!(res.len(), tests.len(), "create_phrasal_verb_inflections_from_suffix_inflections resulting Vec<Rule> length didn't match the tests.");
@@ -1073,12 +729,12 @@ pub(crate) mod entransforms {
             TransformedText {
                 text: "going to walk".into(),
                 conditions: 0,
-                trace: vec![],
+                trace: smallvec::smallvec![],
             },
             TransformedText {
                 text: "go to walk".into(),
                 conditions: 1,
-                trace: vec![TraceFrame {
+                trace: smallvec::smallvec![TraceFrame {
                     transform: "ing".into(),
                     rule_index: 16,
                     text: "going to walk".into(),
@@ -1087,7 +743,7 @@ pub(crate) mod entransforms {
             TransformedText {
                 text: "goe to walk".into(),
                 conditions: 1,
-                trace: vec![TraceFrame {
+                trace: smallvec::smallvec![TraceFrame {
                     transform: "ing".into(),
                     rule_index: 17,
                     text: "going to walk".into(),
@@ -1096,7 +752,7 @@ pub(crate) mod entransforms {
             TransformedText {
                 text: "walk".into(),
                 conditions: 1,
-                trace: vec![TraceFrame {
+                trace: smallvec::smallvec![TraceFrame {
                     transform: "going-to future".into(),
                     rule_index: 0,
                     text: "going to walk".into(),

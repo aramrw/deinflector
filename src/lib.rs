@@ -17,6 +17,10 @@
 
 #![allow(dead_code, unused_imports)]
 
+pub type FastHashMap<K, V> = rapidhash::RapidHashMap<K, V>;
+pub type FastHashSet<T> = rapidhash::RapidHashSet<T>;
+pub type FastIndexMap<K, V> = indexmap::IndexMap<K, V, rapidhash::fast::RandomState>;
+
 /// CJK Unicode codepoint ranges and helper predicates.
 pub mod cjk_utils;
 /// German deinflection rules and language module.

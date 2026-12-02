@@ -196,15 +196,15 @@ mod inflection_tests {
     pub fn suffix() {
         let test = SuffixRule {
             rule_type: RuleType::Suffix,
-            is_inflected: Regex::new("ければ$").unwrap(),
+            matcher: crate::transformer::RuleMatcher::Suffix("ければ".into()),
             deinflected: Some("い"),
-            inflected_str: Some("ければ".to_string()),
+            inflected_str: Some("ければ".into()),
             deinflect_fn: crate::transformer::DeinflectFnType::GenericSuffix,
             conditions_in: &["-ば"],
             conditions_out: &["adj-i"],
         };
         let sr = inflection("ければ", "い", &["-ば"], &["adj-i"], RuleType::Suffix);
-        assert_eq!(sr, test.clone().into());
+        assert_eq!(sr, test);
         assert_eq!(sr.deinflect("食べれば"), test.deinflect("食べれば"));
     }
 }
@@ -1585,7 +1585,7 @@ pub(crate) fn has_term_reasons(
 
         // Success case
         return Ok(HasTermReasons {
-            reasons: result.trace.iter().map(|f| f.transform.clone()).collect(),
+            reasons: result.trace.iter().map(|f| f.transform.to_string()).collect(),
             rules: result.conditions,
         });
     }

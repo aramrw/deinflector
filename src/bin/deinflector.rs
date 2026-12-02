@@ -203,7 +203,7 @@ fn token_matches_target_forms(
     token_variants.into_iter().any(|variant| {
         mlt.transform(lang, &variant)
             .into_iter()
-            .any(|candidate| target_forms.contains(&candidate.text))
+            .any(|candidate| target_forms.contains(candidate.text.as_str()))
     })
 }
 
@@ -412,7 +412,7 @@ fn run_deinflect(mlt: &MultiLanguageTransformer, lang: &str, words: &[String], j
         let mut seen = HashSet::new();
         for res in results {
             if seen.insert(res.text.clone()) {
-                let chain: Vec<&str> = res.trace.iter().map(|f| f.transform.as_str()).collect();
+                let chain: Vec<&str> = res.trace.iter().map(|f| f.transform.as_ref()).collect();
                 if chain.is_empty() {
                     println!("  {}", res.text);
                 } else {

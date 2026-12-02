@@ -7,8 +7,8 @@ use indexmap::IndexMap;
 
 use crate::{
     transformer::{
-        Condition, ConditionMap, DeinflectFnType, LanguageTransformDescriptor, Rule, RuleType,
-        Transform, TransformMap,
+        Condition, ConditionMap, DeinflectFnType, LanguageTransformDescriptor, Rule, RuleMatcher,
+        RuleType, Transform, TransformMap,
     },
     transforms::{generic_stem_change_rule, inflection},
 };
@@ -93,7 +93,7 @@ fn separated_prefix_rule(
     let pattern = format!("^([{GERMAN_LETTERS}]+) .+ {prefix}$");
     Rule {
         rule_type: RuleType::Other,
-        is_inflected: Regex::new(&pattern).unwrap(),
+        matcher: RuleMatcher::Regex(Regex::new(&pattern).unwrap()),
         deinflected: Some(prefix),
         deinflect_fn: DeinflectFnType::DeSeparatedPrefix,
         inflected_str: None,
@@ -110,7 +110,7 @@ fn get_basic_past_participles() -> Vec<Rule> {
         .into_iter()
         .map(|suffix| Rule {
             rule_type: RuleType::Other,
-            is_inflected: weak_re.clone(),
+            matcher: RuleMatcher::Regex(weak_re.clone()),
             deinflected: Some(suffix),
             deinflect_fn: DeinflectFnType::DeBasicPastParticiple,
             inflected_str: None,
@@ -119,7 +119,7 @@ fn get_basic_past_participles() -> Vec<Rule> {
         })
         .chain(std::iter::once(Rule {
             rule_type: RuleType::Other,
-            is_inflected: strong_re,
+            matcher: RuleMatcher::Regex(strong_re),
             deinflected: Some("en"),
             deinflect_fn: DeinflectFnType::DeBasicPastParticiple,
             inflected_str: None,
@@ -140,7 +140,7 @@ fn get_separable_past_participles() -> Vec<Rule> {
         .into_iter()
         .map(|suffix| Rule {
             rule_type: RuleType::Other,
-            is_inflected: weak_re.clone(),
+            matcher: RuleMatcher::Regex(weak_re.clone()),
             deinflected: Some(suffix),
             deinflect_fn: DeinflectFnType::DeSeparablePastParticiple,
             inflected_str: None,
@@ -149,7 +149,7 @@ fn get_separable_past_participles() -> Vec<Rule> {
         })
         .chain(std::iter::once(Rule {
             rule_type: RuleType::Other,
-            is_inflected: strong_re,
+            matcher: RuleMatcher::Regex(strong_re),
             deinflected: Some("en"),
             deinflect_fn: DeinflectFnType::DeSeparablePastParticiple,
             inflected_str: None,

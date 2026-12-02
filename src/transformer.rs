@@ -1,20 +1,23 @@
 //! Core language transformation engine, rule definitions, condition flags, and trace types.
 
 use std::{
-    clone,
+    borrow::Cow,
     fmt::Display,
     sync::{Arc, LazyLock},
 };
 
+use compact_str::CompactString;
 use derivative::Derivative;
 use derive_more::Debug;
 use fancy_regex::Regex;
 use indexmap::IndexMap;
+use rapidhash::HashMapExt as _;
 use serde::{Deserialize, Deserializer, Serialize};
+use smallvec::SmallVec;
 use snafu::ResultExt;
-use std::collections::HashMap;
 
 use crate::{
+    FastHashMap, FastIndexMap,
     descriptors::{JapanesePreProcessors, LanguageDescriptor, PreAndPostProcessors},
     en::en_transforms::{PARTICLES_DISJUNCTION, PHRASAL_VERB_WORD_DISJUNCTION},
     ja::ja_transforms::JAPANESE_TRANSFORMS_DESCRIPTOR,
@@ -25,7 +28,126 @@ use crate::{
         NORMALIZE_COMBINING_CHARACTERS,
     },
 };
-/// Compiled representation of a [`Transform`] with bitflag conditions and a fast heuristic regex.
+
+/// Fast matcher for a [`Rule`] or [`InternalRule`], avoiding regex compilation for literal affixes.
+#[derive(Debug, Clone)]
+pub enum RuleMatcher {
+    /// Matches a literal trailing suffix.
+    Suffix(CompactString),
+    /// Matches a literal leading prefix.
+    Prefix(CompactString),
+    /// Matches an exact whole string.
+    WholeWord(CompactString),
+    /// Matches an arbitrary regular expression.
+    Regex(Regex),
+}
+
+impl PartialEq for RuleMatcher {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Suffix(a), Self::Suffix(b))
+            | (Self::Prefix(a), Self::Prefix(b))
+            | (Self::WholeWord(a), Self::WholeWord(b)) => a == b,
+            (Self::Regex(a), Self::Regex(b)) => a.as_str() == b.as_str(),
+            _ => false,
+        }
+    }
+}
+
+impl RuleMatcher {
+    /// Returns `true` if `text` satisfies this matcher.
+    #[inline]
+    pub fn matches(&self, text: &str) -> bool {
+        match self {
+            Self::Suffix(lit) => text.ends_with(lit.as_str()),
+            Self::Prefix(lit) => text.starts_with(lit.as_str()),
+            Self::WholeWord(lit) => text == lit.as_str(),
+            Self::Regex(re) => re.is_match(text).unwrap_or(false),
+        }
+    }
+
+    /// Returns the literal pattern string (or regex source without trailing `$` if regex).
+    pub fn pattern_str(&self) -> &str {
+        match self {
+            Self::Suffix(lit) | Self::Prefix(lit) | Self::WholeWord(lit) => lit.as_str(),
+            Self::Regex(re) => {
+                let s = re.as_str();
+                s.strip_suffix('$').unwrap_or(s)
+            }
+        }
+    }
+
+    /// Returns the underlying compiled [`Regex`], if this is a [`RuleMatcher::Regex`].
+    #[inline]
+    pub fn as_regex(&self) -> Option<&Regex> {
+        match self {
+            Self::Regex(re) => Some(re),
+            _ => None,
+        }
+    }
+}
+
+/// Fast per-transform rule dispatch index replacing giant combined alternation regexes.
+#[derive(Debug, Clone)]
+pub enum TransformIndex {
+    /// Every rule is a non-empty literal suffix, bucketed by its trailing character.
+    SuffixLastChar(FastHashMap<char, SmallVec<[u16; 8]>>),
+    /// Every rule is a non-empty literal prefix, bucketed by its leading character.
+    PrefixFirstChar(FastHashMap<char, SmallVec<[u16; 8]>>),
+    /// Every rule is a literal whole-word match, keyed by exact text.
+    WholeWord(FastHashMap<CompactString, SmallVec<[u16; 4]>>),
+    /// Mixed or regex-based rules checked linearly in rule order.
+    ScanAll,
+}
+
+impl TransformIndex {
+    fn build(rules: &[InternalRule]) -> Self {
+        if rules.is_empty() {
+            return Self::ScanAll;
+        }
+        if rules
+            .iter()
+            .all(|r| matches!(&r.matcher, RuleMatcher::Suffix(s) if !s.is_empty()))
+        {
+            let mut map: FastHashMap<char, SmallVec<[u16; 8]>> = FastHashMap::new();
+            for (idx, rule) in rules.iter().enumerate() {
+                if let RuleMatcher::Suffix(s) = &rule.matcher {
+                    let ch = s.chars().next_back().unwrap();
+                    map.entry(ch).or_default().push(idx as u16);
+                }
+            }
+            return Self::SuffixLastChar(map);
+        }
+        if rules
+            .iter()
+            .all(|r| matches!(&r.matcher, RuleMatcher::Prefix(p) if !p.is_empty()))
+        {
+            let mut map: FastHashMap<char, SmallVec<[u16; 8]>> = FastHashMap::new();
+            for (idx, rule) in rules.iter().enumerate() {
+                if let RuleMatcher::Prefix(p) = &rule.matcher {
+                    let ch = p.chars().next().unwrap();
+                    map.entry(ch).or_default().push(idx as u16);
+                }
+            }
+            return Self::PrefixFirstChar(map);
+        }
+        if rules
+            .iter()
+            .all(|r| matches!(&r.matcher, RuleMatcher::WholeWord(_)))
+        {
+            let mut map: FastHashMap<CompactString, SmallVec<[u16; 4]>> = FastHashMap::new();
+            for (idx, rule) in rules.iter().enumerate() {
+                if let RuleMatcher::WholeWord(w) = &rule.matcher {
+                    map.entry(w.clone()).or_default().push(idx as u16);
+                }
+            }
+            return Self::WholeWord(map);
+        }
+        Self::ScanAll
+    }
+}
+
+/// Compiled representation of a [`Transform`] with bitflag conditions and a fast rule index.
 #[derive(Debug, Clone)]
 pub struct InternalTransform {
     /// Transform identifier key from the [`TransformMap`].
@@ -34,19 +156,19 @@ pub struct InternalTransform {
     pub name: &'static str,
     /// Compiled rules belonging to this transform.
     pub rules: Vec<InternalRule>,
-    /// Combined regex heuristic used to quickly skip inapplicable rules.
-    pub heuristic: Regex,
+    /// Fast dispatch index over [`Self::rules`].
+    pub index: TransformIndex,
     /// Optional human-readable description of the transform.
     pub description: Option<&'static str>,
 }
 
 /// Internal candidate chain of inflection rules produced during lookup.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct InternalInflectionRuleChainCandidate {
     /// Where the inflection information originated.
     pub source: InflectionSource,
     /// Sequence of internal transform IDs applied.
-    pub inflection_rules: Vec<String>,
+    pub inflection_rules: SmallVec<[CompactString; 4]>,
 }
 
 /// Compiled form of a [`Rule`] with resolved condition bitmasks.
@@ -54,10 +176,10 @@ pub struct InternalInflectionRuleChainCandidate {
 pub struct InternalRule {
     /// Whether this rule matches a suffix, prefix, whole word, or custom pattern.
     pub rule_type: RuleType,
-    /// Regex tested against candidate text to check applicability.
-    pub is_inflected: Regex,
+    /// Matcher tested against candidate text to check applicability.
+    pub matcher: RuleMatcher,
     /// Literal affix string for fast prefix/suffix/whole-word matching, if applicable.
-    pub inflected_str: Option<String>,
+    pub inflected_str: Option<CompactString>,
     /// Replacement string used by generic deinflection functions.
     pub deinflected: &'static str,
     /// Deinflection strategy executed when this rule matches.
@@ -73,24 +195,19 @@ impl RuleDeinflectFnTrait for InternalRule {
         self.rule_type
     }
     fn deinflect_fn_type(&self) -> DeinflectFnType {
-        self.deinflect_fn
+        self.deinflect_fn.clone()
     }
     fn inflected(&self) -> &str {
-        let str = self.is_inflected.as_str();
-        (match str.ends_with('$') {
-            true => &str[..str.len() - 1],
-            false => str,
-        }) as _
+        self.matcher.pattern_str()
     }
     fn inflected_str(&self) -> Option<&str> {
         self.inflected_str.as_deref()
     }
-    fn is_inflected_regex(&self) -> &Regex {
-        &self.is_inflected
+    fn matcher(&self) -> &RuleMatcher {
+        &self.matcher
     }
     fn deinflected(&self) -> &str {
         self.deinflected
-        //.expect("got no deinflected str when expected")
     }
 }
 
@@ -98,7 +215,7 @@ impl RuleDeinflectFnTrait for InternalRule {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TransformedText {
     /// Deinflected candidate text.
-    pub text: String,
+    pub text: CompactString,
     /// Bitmask of active condition flags for this candidate.
     pub conditions: usize,
     /// Sequence of transformation frames that produced this candidate.
@@ -107,9 +224,13 @@ pub struct TransformedText {
 
 impl TransformedText {
     /// Constructs a [`TransformedText`] from `text`, `conditions`, and `trace`.
-    pub fn create_transformed_text(text: String, conditions: usize, trace: Trace) -> Self {
+    pub fn create_transformed_text(
+        text: impl Into<CompactString>,
+        conditions: usize,
+        trace: Trace,
+    ) -> Self {
         Self {
-            text,
+            text: text.into(),
             conditions,
             trace,
         }
@@ -117,21 +238,21 @@ impl TransformedText {
 }
 
 /// Ordered sequence of [`TraceFrame`] steps recording how a word was deinflected.
-pub type Trace = Vec<TraceFrame>;
+pub type Trace = SmallVec<[TraceFrame; 4]>;
 
 /// A single deinflection step recorded in a [`Trace`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraceFrame {
     /// Text after applying the rule.
-    pub text: String,
+    pub text: CompactString,
     /// Identifier of the transform that applied.
-    pub transform: String,
+    pub transform: Cow<'static, str>,
     /// Index of the rule within the transform.
     pub rule_index: usize,
 }
 
 /// Mapping from condition type names to bitflag masks.
-pub type ConditionTypeToConditionFlagsMap = HashMap<String, u32>;
+pub type ConditionTypeToConditionFlagsMap = FastHashMap<String, u32>;
 
 /// Compiled internal representation of a [`LanguageTransformDescriptor`].
 pub struct LanguageTransformDescriptorInternal {
@@ -245,8 +366,11 @@ impl std::fmt::Debug for ConditionError {
 pub struct LanguageTransformer {
     next_flag_index: usize,
     transforms: Vec<InternalTransform>,
-    condition_type_to_condition_flags_map: IndexMap<String, usize>,
-    part_of_speech_to_condition_flags_map: IndexMap<String, usize>,
+    transform_id_to_index: FastHashMap<&'static str, usize>,
+    suffix_transforms_by_last_char: FastHashMap<char, Vec<u16>>,
+    other_transforms: Vec<u16>,
+    condition_type_to_condition_flags_map: FastIndexMap<String, usize>,
+    part_of_speech_to_condition_flags_map: FastIndexMap<String, usize>,
 }
 
 impl LanguageTransformer {
@@ -258,8 +382,33 @@ impl LanguageTransformer {
     fn clear(&mut self) {
         self.next_flag_index = 0;
         self.transforms.clear();
+        self.transform_id_to_index.clear();
+        self.suffix_transforms_by_last_char.clear();
+        self.other_transforms.clear();
         self.condition_type_to_condition_flags_map.clear();
         self.part_of_speech_to_condition_flags_map.clear();
+    }
+
+    fn rebuild_indices(&mut self) {
+        self.transform_id_to_index.clear();
+        self.suffix_transforms_by_last_char.clear();
+        self.other_transforms.clear();
+
+        for (t_idx, transform) in self.transforms.iter().enumerate() {
+            self.transform_id_to_index.insert(transform.id, t_idx);
+            let tid = t_idx as u16;
+            match &transform.index {
+                TransformIndex::SuffixLastChar(map) => {
+                    for &ch in map.keys() {
+                        self.suffix_transforms_by_last_char
+                            .entry(ch)
+                            .or_default()
+                            .push(tid);
+                    }
+                }
+                _ => self.other_transforms.push(tid),
+            }
+        }
     }
 
     /// Add a language transform descriptor to the transformer.
@@ -291,7 +440,7 @@ impl LanguageTransformer {
                 let Rule {
                     deinflect_fn,
                     rule_type,
-                    is_inflected,
+                    matcher,
                     deinflected,
                     conditions_in,
                     conditions_out,
@@ -319,7 +468,7 @@ impl LanguageTransformer {
                 rules2.push(InternalRule {
                     deinflect_fn,
                     rule_type,
-                    is_inflected,
+                    matcher,
                     inflected_str,
                     deinflected: deinflected.unwrap_or(""),
                     conditions_in: condition_flags_in,
@@ -327,29 +476,18 @@ impl LanguageTransformer {
                 });
             }
 
-            let is_inflected_regex_tests = rules
-                .iter()
-                .map(|rule| rule.is_inflected.clone())
-                .collect::<Vec<Regex>>();
-            // constructing a single heuristic regex by joining all patterns with a '|'
-            let combined_pattern = is_inflected_regex_tests
-                .iter()
-                .map(|reg_exp| reg_exp.as_str()) // get pattern (similar to .source in JS)
-                .collect::<Vec<&str>>()
-                .join("|");
-
-            // compile the combined pattern into a new Regex
-            let heuristic = Regex::new(&combined_pattern).unwrap();
+            let index = TransformIndex::build(&rules2);
             transforms2.push(InternalTransform {
                 id: transform_id,
                 name,
                 description: *description,
                 rules: rules2,
-                heuristic,
+                index,
             });
         }
         self.next_flag_index = condition_flags_map.next_flag_index;
         self.transforms.extend(transforms2);
+        self.rebuild_indices();
         for ConditionMapEntry(condition_type, condition) in &condition_entries {
             if let Some(flags) = condition_flags_map.map.get(condition_type.as_str()) {
                 self.condition_type_to_condition_flags_map
@@ -387,68 +525,129 @@ impl LanguageTransformer {
         )
     }
 
+    fn apply_transform(
+        &self,
+        transform_idx: usize,
+        text: &str,
+        conditions: usize,
+        parent_idx: usize,
+        results: &mut Vec<TransformedText>,
+    ) {
+        let transform = &self.transforms[transform_idx];
+        let transform_id = transform.id;
+        let mut try_rule = |j: usize| {
+            let rule = &transform.rules[j];
+            if !Self::conditions_match(conditions, rule.conditions_in) || !rule.matches_text(text) {
+                return;
+            }
+
+            // Cycle detection
+            if results[parent_idx].trace.iter().any(|frame| {
+                frame.transform == transform_id && frame.rule_index == j && frame.text == text
+            }) {
+                let e = LanguageTransformerError::CycleDetected {
+                    transform_name: transform.name.into(),
+                    j,
+                    text: text.to_string(),
+                    trace: results[parent_idx].trace.to_vec(),
+                };
+                eprintln!("[error]: {e}");
+                return;
+            }
+
+            let new_text = rule.deinflect(text);
+            let new_frame = TraceFrame {
+                transform: Cow::Borrowed(transform_id),
+                rule_index: j,
+                text: CompactString::from(text),
+            };
+            let parent_trace = &results[parent_idx].trace;
+            let mut new_trace = Trace::with_capacity(parent_trace.len() + 1);
+            new_trace.push(new_frame);
+            new_trace.extend(parent_trace.iter().cloned());
+            results.push(TransformedText::create_transformed_text(
+                new_text,
+                rule.conditions_out,
+                new_trace,
+            ));
+        };
+
+        match &transform.index {
+            TransformIndex::SuffixLastChar(map) => {
+                if let Some(last_ch) = text.chars().next_back() {
+                    if let Some(indices) = map.get(&last_ch) {
+                        for &j in indices {
+                            try_rule(j as usize);
+                        }
+                    }
+                }
+            }
+            TransformIndex::PrefixFirstChar(map) => {
+                if let Some(first_ch) = text.chars().next() {
+                    if let Some(indices) = map.get(&first_ch) {
+                        for &j in indices {
+                            try_rule(j as usize);
+                        }
+                    }
+                }
+            }
+            TransformIndex::WholeWord(map) => {
+                if let Some(indices) = map.get(text) {
+                    for &j in indices {
+                        try_rule(j as usize);
+                    }
+                }
+            }
+            TransformIndex::ScanAll => {
+                for j in 0..transform.rules.len() {
+                    try_rule(j);
+                }
+            }
+        }
+    }
+
     // Excerpt from: impl LanguageTransformer
     /// https://github.com/yomidevs/yomitan/blob/c3bec65bc44a33b1b1686e5d81a6910e42889174/ext/js/language/language-transformer.js#L120C11-L120C11
     pub(crate) fn transform(&self, source_text: impl AsRef<str>) -> Vec<TransformedText> {
         let source_text = source_text.as_ref();
         let mut results = vec![TransformedText::create_transformed_text(
-            source_text.to_string(),
+            source_text,
             0,
-            Vec::new(),
+            Trace::new(),
         )];
 
         let mut i = 0;
         while i < results.len() {
-            let (text, conditions, trace) = {
-                let entry = &results[i];
-                (entry.text.clone(), entry.conditions, entry.trace.clone())
-            };
+            let text = results[i].text.clone();
+            let conditions = results[i].conditions;
 
-            for transform in &self.transforms {
-                if !transform.heuristic.is_match(&text).unwrap() {
-                    continue;
+            let suffix_list = text
+                .chars()
+                .next_back()
+                .and_then(|c| self.suffix_transforms_by_last_char.get(&c))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let other_list = self.other_transforms.as_slice();
+
+            let (mut si, mut oi) = (0usize, 0usize);
+            while si < suffix_list.len() && oi < other_list.len() {
+                let s_idx = suffix_list[si];
+                let o_idx = other_list[oi];
+                if s_idx < o_idx {
+                    self.apply_transform(s_idx as usize, &text, conditions, i, &mut results);
+                    si += 1;
+                } else {
+                    self.apply_transform(o_idx as usize, &text, conditions, i, &mut results);
+                    oi += 1;
                 }
-
-                let transform_id = transform.id;
-                for (j, rule) in transform.rules.iter().enumerate() {
-                    if !Self::conditions_match(conditions, rule.conditions_in)
-                        // || !rule.is_inflected.is_match(&text).unwrap()
-                        || !rule.matches_text(&text)
-                    {
-                        continue;
-                    }
-
-                    // Cycle detection
-                    if trace.iter().any(|frame| {
-                        frame.transform == transform_id
-                            && frame.rule_index == j
-                            && frame.text == text
-                    }) {
-                        let e = LanguageTransformerError::CycleDetected {
-                            transform_name: transform.name.into(),
-                            j,
-                            text: text.clone(),
-                            trace: trace.clone(),
-                        };
-                        eprintln!("[error]: {e}");
-                        continue;
-                    }
-
-                    let new_text = rule.deinflect(&text);
-                    // --- TEMPORARY DEBUGGING ---
-                    // --- END DEBUGGING ---
-                    let new_frame = TraceFrame {
-                        transform: transform_id.into(),
-                        rule_index: j,
-                        text: text.clone(),
-                    };
-                    let new_trace = self.extend_trace(trace.clone(), new_frame);
-                    results.push(TransformedText::create_transformed_text(
-                        new_text.to_owned(),
-                        rule.conditions_out,
-                        new_trace,
-                    ));
-                }
+            }
+            while si < suffix_list.len() {
+                self.apply_transform(suffix_list[si] as usize, &text, conditions, i, &mut results);
+                si += 1;
+            }
+            while oi < other_list.len() {
+                self.apply_transform(other_list[oi] as usize, &text, conditions, i, &mut results);
+                oi += 1;
             }
 
             i += 1;
@@ -458,37 +657,30 @@ impl LanguageTransformer {
     }
 
     pub(crate) fn extend_trace(&self, trace: Trace, new_frame: TraceFrame) -> Trace {
-        let mut new_trace = vec![new_frame];
-        for t in trace {
-            new_trace.push(t);
-        }
+        let mut new_trace = Trace::with_capacity(trace.len() + 1);
+        new_trace.push(new_frame);
+        new_trace.extend(trace);
         new_trace
     }
 
     /// Resolves internal `inflection_rules` IDs into user-facing [`InflectionRuleChain`] items.
     pub fn get_user_facing_inflection_rules(
         &self,
-        inflection_rules: &[String],
+        inflection_rules: &[impl AsRef<str>],
     ) -> InflectionRuleChain {
         inflection_rules
             .iter()
             .map(|rule| {
-                let full_rule = &self
-                    .transforms
-                    .iter()
-                    .find(|transform| transform.id == *rule);
-                if let Some(full_rule) = full_rule {
+                let rule_id = rule.as_ref();
+                if let Some(&idx) = self.transform_id_to_index.get(rule_id) {
+                    let full_rule = &self.transforms[idx];
                     return InflectionRule {
                         name: full_rule.name.to_string(),
-                        description: full_rule
-                            .description
-                            .into_iter()
-                            .map(|str| Some(str.to_string()))
-                            .collect(),
+                        description: full_rule.description.map(str::to_string),
                     };
                 }
                 InflectionRule {
-                    name: rule.to_string(),
+                    name: rule_id.to_string(),
                     description: None,
                 }
             })
@@ -509,7 +701,10 @@ impl LanguageTransformer {
     ) -> Result<ConditionFlagsMap, ConditionError> {
         const MAX_FLAG_LIMIT: usize = 32;
         let mut next_flag_index = next_flag_index;
-        let mut condition_flags_map = IndexMap::with_capacity(conditions.len());
+        let mut condition_flags_map = FastIndexMap::with_capacity_and_hasher(
+            conditions.len(),
+            rapidhash::fast::RandomState::default(),
+        );
         let mut targets = conditions;
         while !targets.is_empty() {
             let mut next_targets = Vec::with_capacity(targets.len());
@@ -517,7 +712,7 @@ impl LanguageTransformer {
             for target in targets {
                 let ConditionMapEntry(condition_type, condition) = target.clone();
                 let sub_conditions = condition.sub_conditions;
-                let mut flags = 0;
+                let flags;
                 match sub_conditions {
                     Some(sub_conditions) => {
                         let Ok(multi_flags) = LanguageTransformer::get_condition_flags_strict(
@@ -540,10 +735,9 @@ impl LanguageTransformer {
                 condition_flags_map.insert(condition_type, flags);
             }
             if next_targets.len() == targets_len {
-                // Collect condition identifiers for error reporting
                 let cycle_conditions: Vec<String> = next_targets
                     .iter()
-                    .map(|entry| format!("{:?}", entry.0)) // Adjust based on your ConditionType's Display/Debug
+                    .map(|entry| format!("{:?}", entry.0))
                     .collect();
                 return Err(ConditionError::SubRuleCycle {
                     conditions: cycle_conditions.join(" -> "),
@@ -560,7 +754,7 @@ impl LanguageTransformer {
     /// Converts a Rule's condition flags into a single condition
     /// &\[&str\] -> usize (for InternalRule's conditions)
     pub fn get_condition_flags_strict<'a>(
-        condition_flags_map: &IndexMap<String, usize>,
+        condition_flags_map: &FastIndexMap<String, usize>,
         condition_types: &'a [&'a str],
     ) -> Result<usize, ConditionError> {
         let mut flags = 0;
@@ -580,7 +774,7 @@ impl LanguageTransformer {
 
     fn get_condition_flags(
         &self,
-        condition_flags_map: &IndexMap<String, usize>,
+        condition_flags_map: &FastIndexMap<String, usize>,
         condition_types: &[impl AsRef<str>],
     ) -> usize {
         let mut flags = 0;
@@ -589,7 +783,6 @@ impl LanguageTransformer {
                 .get(condition_type.as_ref())
                 .copied()
                 .unwrap_or(0);
-            // Combine flags
             flags |= flags2;
         }
         flags
@@ -636,7 +829,7 @@ impl LanguageTransformDescriptor {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConditionFlagsMap {
     /// Mapping from condition identifier to bitmask.
-    pub map: IndexMap<String, usize>,
+    pub map: FastIndexMap<String, usize>,
     /// Next unused bit index.
     pub next_flag_index: usize,
 }
@@ -714,7 +907,7 @@ impl Display for DeinflectFnType {
     }
 }
 /// Holds every deinflect variant.
-#[derive(Debug, Clone, Copy, Derivative)]
+#[derive(Debug, Clone, Derivative)]
 #[derivative(PartialEq, Eq)]
 pub enum DeinflectFnType {
     /// Replace a trailing suffix using `inflected` / `deinflected`.
@@ -735,7 +928,7 @@ pub enum DeinflectFnType {
         stem_to: &'static str,
         /// Regex matching the inflected ending.
         #[derivative(PartialEq(compare_with = "partialeq_static_regex"))]
-        ending_re: &'static Regex,
+        ending_re: Arc<Regex>,
         /// Dictionary-form ending replacement.
         ending_to: &'static str,
     },
@@ -753,7 +946,7 @@ pub enum DeinflectFnType {
         default_stem_to: &'static str,
         /// Regex matching the inflected ending.
         #[derivative(PartialEq(compare_with = "partialeq_static_regex"))]
-        ending_re: &'static Regex,
+        ending_re: Arc<Regex>,
         /// Dictionary-form ending replacement.
         ending_to: &'static str,
     },
@@ -769,8 +962,8 @@ pub enum DeinflectFnType {
     DeSeparablePastParticiple,
 }
 
-/// Compares two `&'static Regex` references by their pattern strings.
-pub fn partialeq_static_regex(x: &&'static Regex, y: &&'static Regex) -> bool {
+/// Compares two `Arc<Regex>` references by their pattern strings.
+pub fn partialeq_static_regex(x: &Arc<Regex>, y: &Arc<Regex>) -> bool {
     x.as_str() == y.as_str()
 }
 
@@ -786,23 +979,16 @@ pub trait RuleDeinflectFnTrait: 'static {
     fn inflected(&self) -> &str;
     /// Returns the literal affix string, if available.
     fn inflected_str(&self) -> Option<&str>;
-    /// Returns the compiled `is_inflected` regular expression.
-    fn is_inflected_regex(&self) -> &Regex;
+    /// Returns the compiled [`RuleMatcher`].
+    fn matcher(&self) -> &RuleMatcher;
     /// Returns the replacement string used by generic rules.
     fn deinflected(&self) -> &str;
 
-    /// Fast literal match for Suffix, Prefix, and WholeWord rules when `inflected_str` is present,
-    /// falling back to `is_inflected_regex()` only for `RuleType::Other`.
+    /// Fast literal match for Suffix, Prefix, and WholeWord rules,
+    /// falling back to regex only for `RuleMatcher::Regex`.
+    #[inline]
     fn matches_text(&self, text: &str) -> bool {
-        if let Some(lit) = self.inflected_str() {
-            match self.rule_type() {
-                RuleType::Suffix => return text.ends_with(lit),
-                RuleType::Prefix => return text.starts_with(lit),
-                RuleType::WholeWord => return text == lit,
-                RuleType::Other => {}
-            }
-        }
-        self.is_inflected_regex().is_match(text).unwrap()
+        self.matcher().matches(text)
     }
 
     /// Matches on [`DeinflectFnType`]
@@ -817,23 +1003,22 @@ pub trait RuleDeinflectFnTrait: 'static {
             DeinflectFnType::EnPhrasalVerbInterposedObjectRule => {
                 Self::english_create_phrasal_verb_interposed_object_rule(text)
             }
-                // Destructure the enum to get the 'replacement' value
             DeinflectFnType::Pronominal => {
-                let regex_to_use = self.is_inflected_regex();
-
-                // .captures() to get the groups explicitly.
-                // unwrap because this function is only called
-                // after a successful `is_match` check (in transform())
+                let regex_to_use = self
+                    .matcher()
+                    .as_regex()
+                    .expect("Pronominal rule requires Regex matcher");
                 let captures = regex_to_use.captures(text).unwrap().unwrap();
-
-                // group 0 is the full match, 
-                // 1 is the pronoun, 2 is the stem, 3 is the ending.
                 let verb_stem = captures.get(2).unwrap().as_str();
                 let verb_ending = captures.get(3).unwrap().as_str();
                 format!("{}{}{}", verb_stem, verb_ending, "se")
             }
             DeinflectFnType::EsStripEncliticAndAccent => {
-                let captures = self.is_inflected_regex().captures(text).unwrap().unwrap();
+                let regex_to_use = self
+                    .matcher()
+                    .as_regex()
+                    .expect("EsStripEncliticAndAccent rule requires Regex matcher");
+                let captures = regex_to_use.captures(text).unwrap().unwrap();
                 let stem = captures.get(1).unwrap().as_str();
                 stem.chars()
                     .map(|c| match c {
@@ -847,28 +1032,39 @@ pub trait RuleDeinflectFnTrait: 'static {
                     .collect()
             }
             DeinflectFnType::DeSeparatedPrefix => {
-                let captures = self.is_inflected_regex().captures(text).unwrap().unwrap();
+                let regex_to_use = self
+                    .matcher()
+                    .as_regex()
+                    .expect("DeSeparatedPrefix rule requires Regex matcher");
+                let captures = regex_to_use.captures(text).unwrap().unwrap();
                 let verb = captures.get(1).unwrap().as_str();
                 format!("{verb} {}", self.deinflected())
             }
             DeinflectFnType::DeBasicPastParticiple => {
-                let captures = self.is_inflected_regex().captures(text).unwrap().unwrap();
+                let regex_to_use = self
+                    .matcher()
+                    .as_regex()
+                    .expect("DeBasicPastParticiple rule requires Regex matcher");
+                let captures = regex_to_use.captures(text).unwrap().unwrap();
                 let stem = captures.get(1).unwrap().as_str();
                 format!("{stem}{}", self.deinflected())
             }
             DeinflectFnType::DeSeparablePastParticiple => {
-                let captures = self.is_inflected_regex().captures(text).unwrap().unwrap();
+                let regex_to_use = self
+                    .matcher()
+                    .as_regex()
+                    .expect("DeSeparablePastParticiple rule requires Regex matcher");
+                let captures = regex_to_use.captures(text).unwrap().unwrap();
                 let prefix = captures.get(1).unwrap().as_str();
                 let stem = captures.get(2).unwrap().as_str();
                 format!("{prefix}{stem}{}", self.deinflected())
             }
-
-            // Destructure to get all the stem-change parameters
-            DeinflectFnType::GenericStemChange { stem_from, stem_to, ending_re, ending_to } => {
-                self.deinflect_generic_stem_change(text, stem_from, stem_to, ending_re, ending_to)
-            }
-
-            // Destructure to get all the special-cased stem-change parameters
+            DeinflectFnType::GenericStemChange {
+                stem_from,
+                stem_to,
+                ending_re,
+                ending_to,
+            } => self.deinflect_generic_stem_change(text, stem_from, stem_to, &ending_re, ending_to),
             DeinflectFnType::SpecialCasedStemChange {
                 prefix,
                 special_stem_from,
@@ -876,50 +1072,37 @@ pub trait RuleDeinflectFnTrait: 'static {
                 default_stem_from,
                 default_stem_to,
                 ending_re,
-                ending_to
-            } => {
-                self.deinflect_special_cased_stem_change(
-                    text,
-                    prefix,
-                    special_stem_from,
-                    special_stem_to,
-                    default_stem_from,
-                    default_stem_to,
-                    ending_re,
-                    ending_to
-                )
-            }
-                _ => panic!(
-                    "failed to call `.deinflect(${text})` because deinflect function has not been implemented yet for: {}",
-                    self.deinflect_fn_type()
-                ),
+                ending_to,
+            } => self.deinflect_special_cased_stem_change(
+                text,
+                prefix,
+                special_stem_from,
+                special_stem_to,
+                default_stem_from,
+                default_stem_to,
+                &ending_re,
+                ending_to,
+            ),
         }
     }
 
     /// Deinflects a verb with a standard stem change (e.g., e->ie, o->ue).
-    /// This is a direct translation of the JS logic: term.replace(stem, ...).replace(ending, ...)
     fn deinflect_generic_stem_change(
         &self,
         text: &str,
         stem_from: &'static str,
         stem_to: &'static str,
-        ending_re: &'static Regex,
+        ending_re: &Regex,
         ending_to: &'static str,
     ) -> String {
-        // Step 1: Replicate `term.replace(/ie/, 'e')`
-        // This replaces the *first* occurrence of the stem, exactly like the JS.
         let after_stem_replace = text.replacen(stem_from, stem_to, 1);
-
-        // Step 2: Replicate `.replace(/(e|es|e|en)$/, 'ar')`
-        // let ending_regex = Regex::new(ending_re).expect("Invalid ending regex in rule");
-        // let final_text = ending_regex.replace(&after_stem_replace, ending_to);
         let final_text = ending_re.replace(&after_stem_replace, ending_to);
-
         final_text.to_string()
     }
 
     /// Deinflects a stem-changing verb that has a special case,
     /// like "jugar" (u->ue) or "oler" (o->hue).
+    #[allow(clippy::too_many_arguments)]
     fn deinflect_special_cased_stem_change(
         &self,
         text: &str,
@@ -928,81 +1111,50 @@ pub trait RuleDeinflectFnTrait: 'static {
         special_stem_to: &'static str,
         default_stem_from: &'static str,
         default_stem_to: &'static str,
-        ending_re: &'static Regex,
+        ending_re: &Regex,
         ending_to: &'static str,
     ) -> String {
         let (stem_from, stem_to) = if text.starts_with(special_case_prefix) {
-            // --- SPECIAL CASE --- (e.g., term is "jueguen")
             (special_stem_from, special_stem_to)
         } else {
-            // --- DEFAULT CASE --- (e.g., term is "cuenten")
             (default_stem_from, default_stem_to)
         };
-
-        // The logic is now identical to the generic function, just with the chosen parameters.
-
-        // Step 1: Replace the stem (e.g., "ue" with "u" for jugar, or "ue" with "o" for contar)
         let after_stem_replace = text.replacen(stem_from, stem_to, 1);
-
-        // Step 2: Replace the ending
-        // let ending_regex = Regex::new(ending_re).expect("Invalid ending regex in rule");
-        // let final_text = ending_regex.replace(&after_stem_replace, ending_to);
         let final_text = ending_re.replace(&after_stem_replace, ending_to);
-
         final_text.to_string()
     }
-
-    /// Deinflects a reflexive verb by replacing the pronoun with "se".
-    /// This translates the JS: term.replace(REFLEXIVE_PATTERN, '$1se')
-    fn deinflect_pronominal(&self, text: &str, replacement: &'static str) -> String {
-        let regex_to_use = &self.is_inflected_regex();
-        regex_to_use.replace(text, replacement).to_string()
-    }
-
-    // either one of these might be correct, needs more testing
-    // fn deinflect_generic_suffix(&self, text: &str) -> String {
-    //     let inflected_pattern = self.inflected();
-    //     // Remove the trailing '$' if it exists.
-    //     let inflected_literal = if inflected_pattern.ends_with('$') {
-    //         &inflected_pattern[..inflected_pattern.len() - 1]
-    //     } else {
-    //         inflected_pattern
-    //     };
-    //     let deinflected_suffix = self.deinflected();
-    //     let base = if text.len() >= inflected_literal.len() {
-    //         &text[..text.len() - inflected_literal.len()]
-    //     } else {
-    //         ""
-    //     };
-    //     format!("{base}{deinflected_suffix}")
-    // }
 
     /// Replaces a matching trailing suffix on `text` with `self.deinflected()`.
     fn deinflect_generic_suffix(&self, text: &str) -> String {
         let deinflected_suffix = self.deinflected();
+        if let RuleMatcher::Suffix(lit) = self.matcher() {
+            if let Some(stem) = text.strip_suffix(lit.as_str()) {
+                return format!("{stem}{deinflected_suffix}");
+            }
+        }
         if let Some(inflected_literal_suffix) = self.inflected_str() {
             if let Some(stem) = text.strip_suffix(inflected_literal_suffix) {
                 return format!("{stem}{deinflected_suffix}");
             }
         }
-        let regex = self.is_inflected_regex();
-        // Use the regex to replace the matched suffix. This is guaranteed to be correct.
-        regex.replace(text, deinflected_suffix).to_string()
+        if let Some(regex) = self.matcher().as_regex() {
+            return regex.replace(text, deinflected_suffix).to_string();
+        }
+        text.to_string()
     }
 
     /// Replaces a matching leading prefix on `text` with `self.deinflected()`.
     fn deinflect_generic_prefix(&self, text: &str) -> String {
         let deinflected_prefix = self.deinflected();
-        // GET THE LITERAL PREFIX HERE
-        // (e.g., from self.inflected_str().unwrap() or similar) ***
-        let inflected_literal_prefix = self
-            .inflected_str()
-            .expect("Prefix rule missing literal prefix");
-        // Use strip_prefix - it's safer as it CHECKS if the text starts with the prefix
+        let inflected_literal_prefix = match self.matcher() {
+            RuleMatcher::Prefix(lit) => lit.as_str(),
+            _ => self
+                .inflected_str()
+                .expect("Prefix rule missing literal prefix"),
+        };
         if let Some(slice) = text.strip_prefix(inflected_literal_prefix) {
             format!("{deinflected_prefix}{slice}")
         } else {
-            // This shouldn't happen if is_inflected matched, but it's good to be safe
             text.to_string()
         }
     }
@@ -1016,26 +1168,17 @@ pub trait RuleDeinflectFnTrait: 'static {
                 return format!("{stem}{deinflected} {rest}");
             }
         }
-        // Fallback to regex if called outside standard phrasal verb match:
         let pattern = format!(
             r"(?<=){}(?= (?:{}))",
             fancy_regex::escape(inflected),
             &*PHRASAL_VERB_WORD_DISJUNCTION
         );
         let re = Regex::new(&pattern).unwrap();
-        let res = re.replace(text, deinflected).to_string();
-        res
+        re.replace(text, deinflected).to_string()
     }
 
     /// [`DeinflectFnType::EnPhrasalVerbInterposedObjectRule`]
-    /// `self` is not necessary for this fn
     fn english_create_phrasal_verb_interposed_object_rule(term: &str) -> String {
-        // let pattern = format!(
-        //     r"(?<=\w) (?:(?!\b({})\b).)+ (?=(?:{}))",
-        //     &*PHRASAL_VERB_WORD_DISJUNCTION, &*PARTICLES_DISJUNCTION
-        // );
-        // let re = Regex::new(&pattern).unwrap();
-        // re.replace(term, " ").to_string()
         static INTERPOSED_OBJECT_RE: LazyLock<Regex> = LazyLock::new(|| {
             let pattern = format!(
                 r"(?<=\w) (?:(?!\b({})\b).)+ (?=(?:{}))",
@@ -1138,17 +1281,14 @@ mod suffix_rule {
 pub type DeinflectFn = Arc<dyn Fn(&str) -> String>;
 
 /// A single deinflection rule belonging to a [`Transform`].
-#[derive(Debug, Clone, Derivative)]
-#[derivative(PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Rule {
     /// How this rule matches text (suffix, prefix, whole word, or custom).
     pub rule_type: RuleType,
-    /// If this regex evaluates to `true`, deinflection will be attempted.
-    //#[derivative(PartialEq = "ignore")]
-    #[derivative(PartialEq(compare_with = "partialeq_regex"))]
-    pub is_inflected: Regex,
+    /// Matcher evaluated against candidate text.
+    pub matcher: RuleMatcher,
     /// Literal affix string without regex anchors/metacharacters, if available.
-    pub inflected_str: Option<String>,
+    pub inflected_str: Option<CompactString>,
     /// Target replacement string for generic suffix/prefix/whole-word rules.
     pub deinflected: Option<&'static str>,
     /// Deinflection strategy to apply when the rule matches.
@@ -1159,36 +1299,23 @@ pub struct Rule {
     pub conditions_out: &'static [&'static str],
 }
 
-/// Compares two [`Regex`] instances by their pattern strings.
-pub fn partialeq_regex(x: &Regex, y: &Regex) -> bool {
-    let xstr = x.as_str();
-    let ystr = y.as_str();
-    xstr == ystr
-}
-
 impl RuleDeinflectFnTrait for Rule {
     fn rule_type(&self) -> RuleType {
         self.rule_type
     }
     fn deinflect_fn_type(&self) -> DeinflectFnType {
-        self.deinflect_fn
+        self.deinflect_fn.clone()
     }
-    fn is_inflected_regex(&self) -> &Regex {
-        &self.is_inflected
+    fn matcher(&self) -> &RuleMatcher {
+        &self.matcher
     }
     fn inflected(&self) -> &str {
-        let str = self.is_inflected.as_str();
-        (match str.ends_with('$') {
-            true => &str[..str.len() - 1],
-            false => str,
-        }) as _
+        self.matcher.pattern_str()
     }
     fn inflected_str(&self) -> Option<&str> {
         self.inflected_str.as_deref()
     }
     fn deinflected(&self) -> &'static str {
-        // self.deinflected
-        //     .expect("<self.deinflected: &str> cannot be called on a Rule, you might have meant to pass a SuffixRule")
         self.deinflected.unwrap_or("")
     }
 }
@@ -1257,9 +1384,9 @@ mod language_transformer_tests {
         let mut lt = LanguageTransformer::new();
         lt.add_descriptor(&JAPANESE_TRANSFORMS_DESCRIPTOR).unwrap();
         #[rustfmt::skip]
-        let assert_postcfm: IndexMap<String, usize> = IndexMap::from_iter([("v1".into(), 3), ("v5".into(), 28), ("vk".into(), 32), ("vs".into(), 64), ("vz".into(), 128), ("adj-i".into(), 256)]);
+        let assert_postcfm: FastIndexMap<String, usize> = FastIndexMap::from_iter([("v1".into(), 3), ("v5".into(), 28), ("vk".into(), 32), ("vs".into(), 64), ("vz".into(), 128), ("adj-i".into(), 256)]);
         #[rustfmt::skip]
-        let assert_cttcfm: IndexMap<String, usize> = IndexMap::from_iter([("v".into(), 255), ("v1".into(), 3), ("v1d".into(), 1), ("v1p".into(), 2), ("v5".into(), 28), ("v5d".into(), 4), ("v5s".into(), 24), ("v5ss".into(), 8), ("v5sp".into(), 16), ("vk".into(), 32), ("vs".into(), 64), ("vz".into(), 128), ("adj-i".into(), 256), ("-ます".into(), 512), ("-ません".into(), 1024), ("-て".into(), 2048), ("-ば".into(), 4096), ("-く".into(), 8192), ("-た".into(), 16384), ("-ん".into(), 32768), ("-なさい".into(), 65536), ("-ゃ".into(), 131072)]);
+        let assert_cttcfm: FastIndexMap<String, usize> = FastIndexMap::from_iter([("v".into(), 255), ("v1".into(), 3), ("v1d".into(), 1), ("v1p".into(), 2), ("v5".into(), 28), ("v5d".into(), 4), ("v5s".into(), 24), ("v5ss".into(), 8), ("v5sp".into(), 16), ("vk".into(), 32), ("vs".into(), 64), ("vz".into(), 128), ("adj-i".into(), 256), ("-ます".into(), 512), ("-ません".into(), 1024), ("-て".into(), 2048), ("-ば".into(), 4096), ("-く".into(), 8192), ("-た".into(), 16384), ("-ん".into(), 32768), ("-なさい".into(), 65536), ("-ゃ".into(), 131072)]);
         assert_eq!(lt.next_flag_index, 18);
         assert_eq!(lt.transforms.len(), 53);
         assert_eq!(lt.part_of_speech_to_condition_flags_map, assert_postcfm);
@@ -1291,7 +1418,17 @@ mod language_transformer_tests {
         lt.add_descriptor(&JAPANESE_TRANSFORMS_DESCRIPTOR).unwrap();
 
         #[rustfmt::skip]
-        let tests = [TransformedText { text: "愛しくありません".to_string(), conditions: 0, trace: vec![] }, TransformedText { text: "愛しくありませる".to_string(), conditions: 3, trace: vec![TraceFrame { transform: "-ん".to_string(), rule_index: 0, text: "愛しくありません".to_string() }] }, TransformedText { text: "愛しくありまする".to_string(), conditions: 64, trace: vec![TraceFrame { transform: "-ん".to_string(), rule_index: 11, text: "愛しくありません".to_string() }] }, TransformedText { text: "愛しくあります".to_string(), conditions: 512, trace: vec![TraceFrame { transform: "negative".to_string(), rule_index: 17, text: "愛しくありません".to_string() }] }, TransformedText { text: "愛しくありむ".to_string(), conditions: 28, trace: vec![TraceFrame { transform: "causative".to_string(), rule_index: 7, text: "愛しくありませる".to_string() }, TraceFrame { transform: "-ん".to_string(), rule_index: 0, text: "愛しくありません".to_string() }] }, TransformedText { text: "愛しくあります".to_string(), conditions: 4, trace: vec![TraceFrame { transform: "potential".to_string(), rule_index: 4, text: "愛しくありませる".to_string() }, TraceFrame { transform: "-ん".to_string(), rule_index: 0, text: "愛しくありません".to_string() }] }, TransformedText { text: "愛しくありる".to_string(), conditions: 3, trace: vec![TraceFrame { transform: "-ます".to_string(), rule_index: 0, text: "愛しくあります".to_string() }, TraceFrame { transform: "negative".to_string(), rule_index: 17, text: "愛しくありません".to_string() }] }, TransformedText { text: "愛しくある".to_string(), conditions: 4, trace: vec![TraceFrame { transform: "-ます".to_string(), rule_index: 9, text: "愛しくあります".to_string() }, TraceFrame { transform: "negative".to_string(), rule_index: 17, text: "愛しくありません".to_string() }] }, TransformedText { text: "愛しい".to_string(), conditions: 256, trace: vec![TraceFrame { transform: "-ます".to_string(), rule_index: 16, text: "愛しくあります".to_string() }, TraceFrame { transform: "negative".to_string(), rule_index: 17, text: "愛しくありません".to_string() }] }];
+        let tests = [
+            TransformedText { text: "愛しくありません".into(), conditions: 0, trace: smallvec::smallvec![] },
+            TransformedText { text: "愛しくありませる".into(), conditions: 3, trace: smallvec::smallvec![TraceFrame { transform: "-ん".into(), rule_index: 0, text: "愛しくありません".into() }] },
+            TransformedText { text: "愛しくありまする".into(), conditions: 64, trace: smallvec::smallvec![TraceFrame { transform: "-ん".into(), rule_index: 11, text: "愛しくありません".into() }] },
+            TransformedText { text: "愛しくあります".into(), conditions: 512, trace: smallvec::smallvec![TraceFrame { transform: "negative".into(), rule_index: 17, text: "愛しくありません".into() }] },
+            TransformedText { text: "愛しくありむ".into(), conditions: 28, trace: smallvec::smallvec![TraceFrame { transform: "causative".into(), rule_index: 7, text: "愛しくありませる".into() }, TraceFrame { transform: "-ん".into(), rule_index: 0, text: "愛しくありません".into() }] },
+            TransformedText { text: "愛しくあります".into(), conditions: 4, trace: smallvec::smallvec![TraceFrame { transform: "potential".into(), rule_index: 4, text: "愛しくありませる".into() }, TraceFrame { transform: "-ん".into(), rule_index: 0, text: "愛しくありません".into() }] },
+            TransformedText { text: "愛しくありる".into(), conditions: 3, trace: smallvec::smallvec![TraceFrame { transform: "-ます".into(), rule_index: 0, text: "愛しくあります".into() }, TraceFrame { transform: "negative".into(), rule_index: 17, text: "愛しくありません".into() }] },
+            TransformedText { text: "愛しくある".into(), conditions: 4, trace: smallvec::smallvec![TraceFrame { transform: "-ます".into(), rule_index: 9, text: "愛しくあります".into() }, TraceFrame { transform: "negative".into(), rule_index: 17, text: "愛しくありません".into() }] },
+            TransformedText { text: "愛しい".into(), conditions: 256, trace: smallvec::smallvec![TraceFrame { transform: "-ます".into(), rule_index: 16, text: "愛しくあります".into() }, TraceFrame { transform: "negative".into(), rule_index: 17, text: "愛しくありません".into() }] },
+        ];
 
         let tt = lt.transform("愛しくありません");
         for (i, expected) in tests.iter().enumerate() {
@@ -1310,7 +1447,7 @@ mod language_transformer_tests {
     #[test]
     fn get_condition_flags_map() {
         let assert_map = ConditionFlagsMap {
-            map: IndexMap::from_iter([
+            map: FastIndexMap::from_iter([
                 ("v1d".to_string(), 1),
                 ("v1p".to_string(), 2),
                 ("v5d".to_string(), 4),
@@ -1344,5 +1481,97 @@ mod language_transformer_tests {
             LanguageTransformer::get_condition_flags_map(&lt, conditions, lt.next_flag_index)
                 .unwrap();
         assert_eq!(condition_flags_map, assert_map);
+    }
+
+    #[test]
+    fn literal_suffix_rules_compile_zero_regexes_and_prefix_whole_word_and_cycles_work() {
+        use crate::transforms::inflection;
+
+        // Every Japanese rule is literal (zero Regex instances).
+        let mut ja = LanguageTransformer::new();
+        ja.add_descriptor(&JAPANESE_TRANSFORMS_DESCRIPTOR).unwrap();
+        let regex_count = ja
+            .transforms
+            .iter()
+            .flat_map(|t| t.rules.iter())
+            .filter(|r| matches!(r.matcher, RuleMatcher::Regex(_)))
+            .count();
+        assert_eq!(regex_count, 0);
+
+        // Prefix + WholeWord + Cycle detection regression test on a small synthetic descriptor.
+        static CONDS: LazyLock<ConditionMap> = LazyLock::new(|| {
+            ConditionMap(IndexMap::from([
+                (
+                    "a",
+                    Condition {
+                        name: "a",
+                        is_dictionary_form: true,
+                        i18n: None,
+                        sub_conditions: None,
+                    },
+                ),
+                (
+                    "b",
+                    Condition {
+                        name: "b",
+                        is_dictionary_form: true,
+                        i18n: None,
+                        sub_conditions: None,
+                    },
+                ),
+            ]))
+        });
+        static TRANS: LazyLock<TransformMap> = LazyLock::new(|| {
+            TransformMap(IndexMap::from([
+                (
+                    "prefix_un",
+                    Transform {
+                        name: "un-",
+                        description: None,
+                        i18n: None,
+                        rules: vec![inflection("un", "", &["a"], &["b"], RuleType::Prefix)],
+                    },
+                ),
+                (
+                    "whole_swap",
+                    Transform {
+                        name: "swap",
+                        description: None,
+                        i18n: None,
+                        rules: vec![
+                            inflection("kind", "nice", &["b"], &["b"], RuleType::WholeWord),
+                            inflection("nice", "kind", &["b"], &["b"], RuleType::WholeWord),
+                        ],
+                    },
+                ),
+            ]))
+        });
+        static DESC: LazyLock<LanguageTransformDescriptor> = LazyLock::new(|| {
+            LanguageTransformDescriptor {
+                language: "test",
+                conditions: &CONDS,
+                transforms: &TRANS,
+            }
+        });
+
+        let mut lt = LanguageTransformer::new();
+        lt.add_descriptor(&DESC).unwrap();
+        let out = lt.transform("unkind");
+        let texts: Vec<&str> = out.iter().map(|t| t.text.as_str()).collect();
+        assert!(texts.contains(&"kind"));
+        assert!(texts.contains(&"nice"));
+        assert_eq!(
+            lt.get_user_facing_inflection_rules(&["prefix_un", "unknown"]),
+            vec![
+                InflectionRule {
+                    name: "un-".to_string(),
+                    description: None,
+                },
+                InflectionRule {
+                    name: "unknown".to_string(),
+                    description: None,
+                },
+            ]
+        );
     }
 }

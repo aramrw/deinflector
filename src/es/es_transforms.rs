@@ -1116,11 +1116,10 @@ static ES_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                 description: Some("Pronominal form of a verb"),
                 rules: vec![Rule {
                     rule_type: RuleType::Other,
-                    is_inflected: REFLEXIVE_PATTERN.clone(), // Use the LazyLock Regex
+                    matcher: crate::transformer::RuleMatcher::Regex(REFLEXIVE_PATTERN.clone()),
                     deinflected: None,
-                    // Use a custom deinflect function
                     deinflect_fn: DeinflectFnType::Pronominal,
-                    inflected_str: Some(r"^(me|te|se|nos|os)\s+(\w+)(ar|er|ir)$".to_string()),
+                    inflected_str: Some(r"^(me|te|se|nos|os)\s+(\w+)(ar|er|ir)$".into()),
                     conditions_in: &["v"],
                     conditions_out: &["v"],
                 }],
@@ -1212,7 +1211,9 @@ static ES_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                     // Accented imperative/subjunctive/verb + double enclitic: cómetelo -> come, díselo -> di
                     rules.push(Rule {
                         rule_type: RuleType::Other,
-                        is_inflected: ES_ACCENTED_DOUBLE_ENCLITIC_PATTERN.clone(),
+                        matcher: crate::transformer::RuleMatcher::Regex(
+                            ES_ACCENTED_DOUBLE_ENCLITIC_PATTERN.clone(),
+                        ),
                         deinflected: None,
                         deinflect_fn: DeinflectFnType::EsStripEncliticAndAccent,
                         inflected_str: None,
@@ -1223,7 +1224,9 @@ static ES_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                     // Accented imperative/subjunctive/verb + single enclitic: apresúrense -> apresuren
                     rules.push(Rule {
                         rule_type: RuleType::Other,
-                        is_inflected: ES_ACCENTED_SINGLE_ENCLITIC_PATTERN.clone(),
+                        matcher: crate::transformer::RuleMatcher::Regex(
+                            ES_ACCENTED_SINGLE_ENCLITIC_PATTERN.clone(),
+                        ),
                         deinflected: None,
                         deinflect_fn: DeinflectFnType::EsStripEncliticAndAccent,
                         inflected_str: None,
@@ -1234,7 +1237,9 @@ static ES_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                     // Short unaccented irregular commands + single enclitic: hazlo -> haz, dime -> di
                     rules.push(Rule {
                         rule_type: RuleType::Other,
-                        is_inflected: ES_SHORT_IMPERATIVE_ENCLITIC_PATTERN.clone(),
+                        matcher: crate::transformer::RuleMatcher::Regex(
+                            ES_SHORT_IMPERATIVE_ENCLITIC_PATTERN.clone(),
+                        ),
                         deinflected: None,
                         deinflect_fn: DeinflectFnType::EsStripEncliticAndAccent,
                         inflected_str: None,

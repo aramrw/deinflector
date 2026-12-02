@@ -1,7 +1,6 @@
 //! General-purpose text processors shared across multiple languages
 //! (capitalization, diacritic removal, and CJK radical normalization).
 
-use fancy_regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::{
@@ -17,13 +16,9 @@ pub const BASIC_TEXT_PROCESSOR_OPTIONS: &[TextProcessorSetting] = &[
 
 fn remove_alphabetic_diacritics(text: &str, setting: TextProcessorSetting) -> String {
     if matches!(setting, TextProcessorSetting::Bool(true)) {
-        // Normalize the text to NFD (Normalization Form D) and collect into a String
-        let normalized: String = text.nfd().collect();
-        // Compile regex for diacritic marks
-        let re = Regex::new(r"[\u{0300}-\u{036f}]").unwrap();
-        // Remove diacritic marks
-        let result = re.replace_all(&normalized, "");
-        result.to_string()
+        text.nfd()
+            .filter(|&c| !('\u{0300}'..='\u{036f}').contains(&c))
+            .collect()
     } else {
         text.to_string()
     }
@@ -76,17 +71,16 @@ pub const REMOVE_ALPHABETIC_DIACRITICS: TextProcessor = TextProcessor {
 
 /// Normalizes CJK radical and stroke characters in `text` to standard ideographs using NFKD.
 pub fn normalize_radicals(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            let code_point = c as u32;
-            if is_code_point_in_ranges(code_point, &CJK_RADICALS_RANGES) {
-                // Use NFKD normalization, same as JS
-                c.nfkd().collect::<String>()
-            } else {
-                c.to_string()
-            }
-        })
-        .collect()
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let code_point = c as u32;
+        if is_code_point_in_ranges(code_point, &CJK_RADICALS_RANGES) {
+            out.extend(c.nfkd());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn normalize_radical_characters_helper(text: &str, setting: TextProcessorSetting) -> String {
@@ -103,3 +97,26 @@ pub const NORMALIZE_RADICAL_CHARACTERS: TextProcessor = TextProcessor {
     options: BASIC_TEXT_PROCESSOR_OPTIONS,
     process: normalize_radical_characters_helper,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_alphabetic_diacritics_without_allocating_regex() {
+        assert_eq!(
+            remove_alphabetic_diacritics("ἄήé café Árbol", TextProcessorSetting::Bool(true)),
+            "αηe cafe Arbol"
+        );
+        assert_eq!(
+            remove_alphabetic_diacritics("café", TextProcessorSetting::Bool(false)),
+            "café"
+        );
+    }
+
+    #[test]
+    fn normalizes_kangxi_radicals_preserving_ascii_and_kanji() {
+        assert_eq!(normalize_radicals("⼀日abc⽂"), "一日abc文");
+        assert_eq!(normalize_radicals("日本語"), "日本語");
+    }
+}

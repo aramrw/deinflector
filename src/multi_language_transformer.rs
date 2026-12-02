@@ -1,40 +1,69 @@
-//! Multi-language deinflection facade wrapping per-language [`LanguageTransformer`](crate::transformer::LanguageTransformer) instances.
+//! Multi-language deinflection facade wrapping lazily-initialized per-language [`LanguageTransformer`](crate::transformer::LanguageTransformer) instances.
 
-use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+use rapidhash::HashMapExt as _;
 
 use crate::{
-    languages::get_all_language_transform_descriptors,
-    transformer::{InflectionRule, InflectionRuleChain, LanguageTransformer, TransformedText},
+    FastHashMap,
+    de::de_transforms::GERMAN_TRANSFORMS_DESCRIPTOR,
+    en::en_transforms::ENGLISH_TRANSFORMS_DESCRIPTOR,
+    es::es_transforms::SPANISH_TRANSFORMS_DESCRIPTOR,
+    ja::ja_transforms::JAPANESE_TRANSFORMS_DESCRIPTOR,
+    transformer::{
+        InflectionRule, InflectionRuleChain, LanguageTransformDescriptor, LanguageTransformer,
+        Trace, TransformedText,
+    },
 };
 
+struct LazyLanguageEntry {
+    descriptor: fn() -> &'static LanguageTransformDescriptor,
+    transformer: OnceLock<LanguageTransformer>,
+}
+
+impl LazyLanguageEntry {
+    fn new(descriptor: fn() -> &'static LanguageTransformDescriptor) -> Arc<Self> {
+        Arc::new(Self {
+            descriptor,
+            transformer: OnceLock::new(),
+        })
+    }
+
+    fn get(&self) -> &LanguageTransformer {
+        self.transformer.get_or_init(|| {
+            let mut lt = LanguageTransformer::new();
+            lt.add_descriptor((self.descriptor)()).unwrap();
+            lt
+        })
+    }
+}
+
 /// Deinflection engine that dispatches transformations by ISO language code (e.g. `"ja"`, `"en"`, `"es"`, `"de"`).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct MultiLanguageTransformer {
-    inner: HashMap<&'static str, LanguageTransformer>,
+    inner: FastHashMap<&'static str, Arc<LazyLanguageEntry>>,
+}
+
+impl std::fmt::Debug for MultiLanguageTransformer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MultiLanguageTransformer")
+            .field("languages", &self.inner.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 impl Default for MultiLanguageTransformer {
     fn default() -> Self {
-        let mut mlt = Self {
-            inner: HashMap::default(),
-        };
-        mlt.prepare();
-        mlt
+        let mut inner = FastHashMap::with_capacity(4);
+        inner.insert("ja", LazyLanguageEntry::new(|| &*JAPANESE_TRANSFORMS_DESCRIPTOR));
+        inner.insert("en", LazyLanguageEntry::new(|| &*ENGLISH_TRANSFORMS_DESCRIPTOR));
+        inner.insert("de", LazyLanguageEntry::new(|| &*GERMAN_TRANSFORMS_DESCRIPTOR));
+        inner.insert("es", LazyLanguageEntry::new(|| &*SPANISH_TRANSFORMS_DESCRIPTOR));
+        Self { inner }
     }
 }
 
 impl MultiLanguageTransformer {
-    fn prepare(&mut self) {
-        let langs = get_all_language_transform_descriptors();
-        for transforms in langs {
-            let mut lt = LanguageTransformer::new();
-            let descriptor = transforms.language_transforms;
-            lt.add_descriptor(&descriptor).unwrap();
-            let language = descriptor.language;
-            self.inner.insert(language, lt);
-        }
-    }
-
     /// Computes combined condition bitflags for `parts_of_speech` in `language`.
     ///
     /// Returns `0` if `language` has no registered transformer.
@@ -45,7 +74,7 @@ impl MultiLanguageTransformer {
     ) -> usize {
         self.inner
             .get(language)
-            .map(|lt| lt.get_condition_flags_from_parts_of_speech(parts_of_speech))
+            .map(|entry| entry.get().get_condition_flags_from_parts_of_speech(parts_of_speech))
             .unwrap_or(0)
     }
 
@@ -59,7 +88,7 @@ impl MultiLanguageTransformer {
     ) -> usize {
         self.inner
             .get(language)
-            .map(|lt| lt.get_condition_flags_from_condition_types(condition_types))
+            .map(|entry| entry.get().get_condition_flags_from_condition_types(condition_types))
             .unwrap_or(0)
     }
 
@@ -73,7 +102,7 @@ impl MultiLanguageTransformer {
     ) -> usize {
         self.inner
             .get(language)
-            .map(|lt| lt.get_condition_flags_from_single_condition_type(condition_type))
+            .map(|entry| entry.get().get_condition_flags_from_single_condition_type(condition_type))
             .unwrap_or(0)
     }
 
@@ -82,11 +111,11 @@ impl MultiLanguageTransformer {
     /// If `language` is unsupported, returns a single un-transformed entry containing `source_text`.
     pub fn transform(&self, language: &str, source_text: &str) -> Vec<TransformedText> {
         match self.inner.get(language) {
-            Some(lt) => lt.transform(source_text),
+            Some(entry) => entry.get().transform(source_text),
             None => vec![TransformedText::create_transformed_text(
-                source_text.to_owned(),
+                source_text,
                 0,
-                Vec::new(),
+                Trace::new(),
             )],
         }
     }
@@ -95,14 +124,14 @@ impl MultiLanguageTransformer {
     pub fn get_user_facing_inflection_rules(
         &self,
         language: &str,
-        inflection_rules: &[String],
+        inflection_rules: &[impl AsRef<str>],
     ) -> InflectionRuleChain {
         match self.inner.get(language) {
-            Some(lt) => lt.get_user_facing_inflection_rules(inflection_rules),
+            Some(entry) => entry.get().get_user_facing_inflection_rules(inflection_rules),
             None => inflection_rules
                 .iter()
                 .map(|rule| InflectionRule {
-                    name: rule.clone(),
+                    name: rule.as_ref().to_string(),
                     description: None,
                 })
                 .collect(),
@@ -112,7 +141,7 @@ impl MultiLanguageTransformer {
 
 #[cfg(test)]
 mod mlt {
-    use crate::transformer::{Trace, TraceFrame, TransformedText};
+    use crate::transformer::TransformedText;
 
     use super::MultiLanguageTransformer;
     use pretty_assertions::assert_eq as passert_eq;
@@ -124,13 +153,40 @@ mod mlt {
         let mlt = MultiLanguageTransformer::default();
         let res = mlt.transform("ja", "流れて");
         passert_eq!(res, expected);
-        dbg!(res);
     }
 
     #[test]
     fn transform_es() {
         let mlt = MultiLanguageTransformer::default();
         let res = mlt.transform("es", "bueno");
-        dbg!(res);
+        assert!(res.iter().any(|c| c.text == "bueno"));
+    }
+
+    #[test]
+    fn lazy_init_only_initializes_requested_languages_and_handles_unknown() {
+        let mlt = MultiLanguageTransformer::default();
+        assert!(mlt.inner["ja"].transformer.get().is_none());
+        assert!(mlt.inner["de"].transformer.get().is_none());
+
+        let ja = mlt.transform("ja", "食べました");
+        assert!(ja.iter().any(|c| c.text == "食べる"));
+        assert!(mlt.inner["ja"].transformer.get().is_some());
+        assert!(mlt.inner["de"].transformer.get().is_none());
+
+        let de = mlt.transform("de", "aufgemacht");
+        assert!(de.iter().any(|c| c.text == "aufmachen"));
+        assert!(mlt.inner["de"].transformer.get().is_some());
+
+        let en = mlt.transform("en", "running");
+        assert!(en.iter().any(|c| c.text == "run"));
+
+        let es = mlt.transform("es", "pienso");
+        assert!(es.iter().any(|c| c.text == "pensar"));
+
+        let unknown = mlt.transform("xx", "hello");
+        assert_eq!(unknown.len(), 1);
+        assert_eq!(unknown[0].text, "hello");
+        assert_eq!(unknown[0].conditions, 0);
+        assert!(unknown[0].trace.is_empty());
     }
 }
