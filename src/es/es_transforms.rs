@@ -1,4 +1,3 @@
-use fancy_regex::Regex;
 use indexmap::IndexMap;
 use phf::{phf_map, Map};
 use std::sync::LazyLock;
@@ -6,26 +5,11 @@ use std::sync::LazyLock;
 use crate::{
     ja::ja_transforms::{LanguageTransformerTestCase, TransformTest},
     transformer::{
-        Condition, ConditionMap, DeinflectFnType, LanguageTransformDescriptor, Rule, RuleType,
-        Transform, TransformMap,
+        Condition, ConditionMap, DeinflectFnType, LanguageTransformDescriptor, Rule, RuleMatcher,
+        RuleType, Transform, TransformMap,
     },
     transforms::{generic_stem_change_rule, inflection, special_cased_stem_change_rule},
 };
-
-static REFLEXIVE_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(me|te|se|nos|os)\s+(\w+)(ar|er|ir)$").unwrap());
-
-static ES_ACCENTED_DOUBLE_ENCLITIC_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(\S+[áéíóú][^áéíóú\s]*)(?:me|te|se|nos|os)(?:lo|la|los|las)$").unwrap()
-});
-
-static ES_ACCENTED_SINGLE_ENCLITIC_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(\S+[áéíóú][^áéíóú\s]*)(?:me|te|se|nos|os|lo|la|los|las|le|les)$").unwrap()
-});
-
-static ES_SHORT_IMPERATIVE_ENCLITIC_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(di|haz|pon|ten|ven|sal|ve)(?:me|te|se|nos|os|lo|la|los|las|le|les)$").unwrap()
-});
 
 static ACCENTS: Map<&'static str, &'static str> = phf_map! {
     "a" => "á",
@@ -1116,7 +1100,7 @@ static ES_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                 description: Some("Pronominal form of a verb"),
                 rules: vec![Rule {
                     rule_type: RuleType::Other,
-                    matcher: crate::transformer::RuleMatcher::Regex(REFLEXIVE_PATTERN.clone()),
+                    matcher: RuleMatcher::EsPronominal,
                     deinflected: None,
                     deinflect_fn: DeinflectFnType::Pronominal,
                     inflected_str: Some(r"^(me|te|se|nos|os)\s+(\w+)(ar|er|ir)$".into()),
@@ -1211,9 +1195,7 @@ static ES_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                     // Accented imperative/subjunctive/verb + double enclitic: cómetelo -> come, díselo -> di
                     rules.push(Rule {
                         rule_type: RuleType::Other,
-                        matcher: crate::transformer::RuleMatcher::Regex(
-                            ES_ACCENTED_DOUBLE_ENCLITIC_PATTERN.clone(),
-                        ),
+                        matcher: RuleMatcher::EsAccentedDoubleEnclitic,
                         deinflected: None,
                         deinflect_fn: DeinflectFnType::EsStripEncliticAndAccent,
                         inflected_str: None,
@@ -1224,9 +1206,7 @@ static ES_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                     // Accented imperative/subjunctive/verb + single enclitic: apresúrense -> apresuren
                     rules.push(Rule {
                         rule_type: RuleType::Other,
-                        matcher: crate::transformer::RuleMatcher::Regex(
-                            ES_ACCENTED_SINGLE_ENCLITIC_PATTERN.clone(),
-                        ),
+                        matcher: RuleMatcher::EsAccentedSingleEnclitic,
                         deinflected: None,
                         deinflect_fn: DeinflectFnType::EsStripEncliticAndAccent,
                         inflected_str: None,
@@ -1237,9 +1217,7 @@ static ES_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                     // Short unaccented irregular commands + single enclitic: hazlo -> haz, dime -> di
                     rules.push(Rule {
                         rule_type: RuleType::Other,
-                        matcher: crate::transformer::RuleMatcher::Regex(
-                            ES_SHORT_IMPERATIVE_ENCLITIC_PATTERN.clone(),
-                        ),
+                        matcher: RuleMatcher::EsShortImperativeEnclitic,
                         deinflected: None,
                         deinflect_fn: DeinflectFnType::EsStripEncliticAndAccent,
                         inflected_str: None,

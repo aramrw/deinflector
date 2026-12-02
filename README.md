@@ -49,6 +49,21 @@ cargo run --bin deinflector -- match -l es --target atorar --json comida atorada
 cargo run --bin deinflector -- serve
 ```
 
+### Benchmarks
+
+The Criterion benchmark suite in [`benches/deinflector_bench.rs`](benches/deinflector_bench.rs) covers per-language single-token deinflection, 64-token corpus throughput, Japanese 40-char hover sliding windows, pathological misses, text processors, and cold-start lazy initialization.
+
+```sh
+# Full Criterion run (generates HTML reports in target/criterion/)
+cargo bench --bench deinflector_bench
+
+# Faster iteration run
+cargo bench --bench deinflector_bench -- --warm-up-time 1 --measurement-time 2
+
+# Filter to a specific benchmark group
+cargo bench --bench deinflector_bench -- single_token
+```
+
 ### Adding a new language
 - Should read this first before adding a language [Adding Language Yomitan Docs](https://github.com/yomidevs/yomitan/blob/master/docs/development/language-features.md)
 #### Rough Outline
@@ -56,3 +71,10 @@ cargo run --bin deinflector -- serve
 - Find new [language/`<iso>` folder](https://github.com/yomidevs/yomitan/tree/2fc09f9b2d2f130ea18ae117be15f5683bc13440/ext/js/language) from Yomitan
 - Translate `<iso>`.transforms (and helper) files to rust
    - Convert Yomitan's `LanguageTransformer` js tests to rust tests at the bottom of the new files.
+
+#### Performance Guidelines (Important)
+Because the BFS loop tests active rules on every intermediate candidate during a lookup (and across every character offset on hover), rule representation has a large effect on latency:
+- **Avoid `RuleMatcher::Regex` (`fancy_regex`) whenever possible:** Prefer `inflection(..., RuleType::Suffix | RuleType::Prefix | RuleType::WholeWord)`, `generic_stem_change_rule`, `special_cased_stem_change_rule`, or a dedicated native `RuleMatcher` variant using slice checks.
+- **Keep literal endings non-empty so transforms bucket in O(1):** `TransformIndex::SuffixLastChar` and `LanguageTransformer::suffix_transforms_by_last_char` dispatch transforms in O(1) by trailing character whenever every rule in a transform has bounded, non-empty endings. Even one unconstrained/empty-ending rule inside a transform moves that transform into `other_transforms` (checked on every candidate), though `TransformIndex::Mixed` still indexes the remaining rules inside it.
+- **Guard unconstrained rules cheaply:** If a language genuinely needs an endingless stem rule (like German umlaut restoration) or a custom matcher, add fast byte/ASCII/whitespace early-rejects (`!text.is_ascii()`, `text.contains(' ')`, etc.) and keep the unconstrained rule count minimal.
+- **Measure after adding a language:** Run `cargo bench --bench deinflector_bench` (checking both single-token chains and pathological miss latency) and verify regex-free languages assert zero `RuleMatcher::Regex` instances in unit tests.

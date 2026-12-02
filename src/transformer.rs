@@ -7,7 +7,6 @@ use std::{
 };
 
 use compact_str::CompactString;
-use derivative::Derivative;
 use derive_more::Debug;
 use fancy_regex::Regex;
 use indexmap::IndexMap;
@@ -18,6 +17,7 @@ use snafu::ResultExt;
 
 use crate::{
     FastHashMap, FastIndexMap,
+    de::de_transforms::SEPARABLE_PREFIXES,
     descriptors::{JapanesePreProcessors, LanguageDescriptor, PreAndPostProcessors},
     en::en_transforms::{PARTICLES_DISJUNCTION, PHRASAL_VERB_WORD_DISJUNCTION},
     ja::ja_transforms::JAPANESE_TRANSFORMS_DESCRIPTOR,
@@ -29,7 +29,170 @@ use crate::{
     },
 };
 
-/// Fast matcher for a [`Rule`] or [`InternalRule`], avoiding regex compilation for literal affixes.
+#[inline]
+fn is_german_letter(c: char) -> bool {
+    c.is_ascii_alphabetic() || matches!(c, 'ä' | 'ö' | 'ü' | 'ß' | 'Ä' | 'Ö' | 'Ü' | 'ẞ')
+}
+
+#[inline]
+fn is_es_accented_stem(stem: &str) -> bool {
+    if stem.is_ascii() {
+        return false;
+    }
+    let mut chars = stem.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if first.is_whitespace() {
+        return false;
+    }
+    let mut has_accent = false;
+    for c in chars {
+        if c.is_whitespace() {
+            return false;
+        }
+        if matches!(c, 'á' | 'é' | 'í' | 'ó' | 'ú') {
+            has_accent = true;
+        }
+    }
+    has_accent
+}
+
+fn match_es_pronominal(text: &str) -> Option<&str> {
+    if !(text.ends_with("ar") || text.ends_with("er") || text.ends_with("ir")) {
+        return None;
+    }
+    if !text.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let after_pron = ["me", "te", "se", "nos", "os"]
+        .into_iter()
+        .find_map(|p| text.strip_prefix(p))?;
+    let trimmed = after_pron.trim_start_matches(char::is_whitespace);
+    // Must have consumed at least 1 whitespace character and end in `\w+(ar|er|ir)`
+    if trimmed.len() == after_pron.len() || trimmed.len() <= 2 {
+        return None;
+    }
+    let stem = &trimmed[..trimmed.len() - 2];
+    if stem.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
+fn match_es_accented_double_enclitic(text: &str) -> Option<&str> {
+    if text.is_ascii() {
+        return None;
+    }
+    for dir in ["los", "las", "lo", "la"] {
+        if let Some(before_dir) = text.strip_suffix(dir) {
+            for ind in ["nos", "me", "te", "se", "os"] {
+                if let Some(stem) = before_dir.strip_suffix(ind) {
+                    if is_es_accented_stem(stem) {
+                        return Some(stem);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn match_es_accented_single_enclitic(text: &str) -> Option<&str> {
+    if text.is_ascii() {
+        return None;
+    }
+    for enclitic in ["nos", "los", "las", "les", "me", "te", "se", "os", "lo", "la", "le"] {
+        if let Some(stem) = text.strip_suffix(enclitic) {
+            if is_es_accented_stem(stem) {
+                return Some(stem);
+            }
+        }
+    }
+    None
+}
+
+fn match_es_short_imperative_enclitic(text: &str) -> Option<&str> {
+    for enclitic in ["nos", "los", "las", "les", "me", "te", "se", "os", "lo", "la", "le"] {
+        if let Some(stem) = text.strip_suffix(enclitic) {
+            if matches!(stem, "di" | "haz" | "pon" | "ten" | "ven" | "sal" | "ve") {
+                return Some(stem);
+            }
+        }
+    }
+    None
+}
+
+fn match_de_separated_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let without_prefix = text.strip_suffix(prefix)?.strip_suffix(' ')?;
+    let (verb, middle) = without_prefix.split_once(' ')?;
+    if !verb.is_empty() && !middle.is_empty() && verb.chars().all(is_german_letter) {
+        Some(verb)
+    } else {
+        None
+    }
+}
+
+fn match_de_basic_past_participle<'a>(text: &'a str, ending: &str) -> Option<&'a str> {
+    let stem = text.strip_prefix("ge")?.strip_suffix(ending)?;
+    if !stem.is_empty() && stem.chars().all(is_german_letter) {
+        Some(stem)
+    } else {
+        None
+    }
+}
+
+fn match_de_separable_past_participle<'a>(text: &'a str, ending: &str) -> Option<(&'static str, &'a str)> {
+    let without_ending = text.strip_suffix(ending)?;
+    if !without_ending.contains("ge") {
+        return None;
+    }
+    for &prefix in SEPARABLE_PREFIXES {
+        if let Some(after_prefix) = without_ending.strip_prefix(prefix) {
+            if let Some(stem) = after_prefix.strip_prefix("ge") {
+                if !stem.is_empty() && stem.chars().all(is_german_letter) {
+                    return Some((prefix, stem));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn match_stem_change(
+    text: &str,
+    stem: &str,
+    endings: &[&'static str],
+    ascii_lower_only: bool,
+) -> bool {
+    if !stem.is_ascii() && text.is_ascii() {
+        return false;
+    }
+    for &ending in endings {
+        let Some(stem_part) = text.strip_suffix(ending) else {
+            continue;
+        };
+        if let Some(pos) = stem_part.rfind(stem) {
+            let tail = &stem_part[pos + stem.len()..];
+            let valid = if ascii_lower_only {
+                tail.bytes().all(|b| b.is_ascii_lowercase())
+            } else {
+                tail.chars().all(char::is_lowercase)
+            };
+            if valid {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Fast matcher for a [`Rule`] or [`InternalRule`], avoiding regex compilation and runtime
+/// regex evaluation for literal affixes, stem-changing rules, and language-specific patterns.
+///
+/// Prefer the native variants over [`RuleMatcher::Regex`] when adding new language rules so
+/// [`TransformIndex`] can bucket rules by last/first character for O(1) dispatch.
 #[derive(Debug, Clone)]
 pub enum RuleMatcher {
     /// Matches a literal trailing suffix.
@@ -38,7 +201,36 @@ pub enum RuleMatcher {
     Prefix(CompactString),
     /// Matches an exact whole string.
     WholeWord(CompactString),
-    /// Matches an arbitrary regular expression.
+    /// Zero-regex matcher for `{stem}([a-z]*|\p{Ll}*){ending}$` stem-change rules.
+    StemChange {
+        /// Inflected stem substring to locate.
+        stem: &'static str,
+        /// Permitted literal endings (including `""` for endingless stem/umlaut rules).
+        endings: SmallVec<[&'static str; 6]>,
+        /// Restrict intervening characters between `stem` and ending to ASCII lowercase (`[a-z]*`).
+        ascii_lower_only: bool,
+    },
+    /// Zero-regex matcher for Spanish `^(me|te|se|nos|os)\s+(\w+)(ar|er|ir)$`.
+    EsPronominal,
+    /// Zero-regex matcher for Spanish accented verb + double enclitic (`dándomelo`).
+    EsAccentedDoubleEnclitic,
+    /// Zero-regex matcher for Spanish accented verb + single enclitic (`cómelo`).
+    EsAccentedSingleEnclitic,
+    /// Zero-regex matcher for Spanish short imperative + enclitic (`hazlo`, `dime`).
+    EsShortImperativeEnclitic,
+    /// Zero-regex matcher for German separated verb prefix (`macht ... auf`).
+    DeSeparatedPrefix(&'static str),
+    /// Zero-regex matcher for German `ge<stem><ending>` past participles.
+    DeBasicPastParticiple {
+        /// Inflected participle suffix (`"t"` or `"en"`).
+        ending: &'static str,
+    },
+    /// Zero-regex matcher for German `<prefix>ge<stem><ending>` separable past participles.
+    DeSeparablePastParticiple {
+        /// Inflected participle suffix (`"t"` or `"en"`).
+        ending: &'static str,
+    },
+    /// Fallback arbitrary regular expression matcher.
     Regex(Regex),
 }
 
@@ -48,6 +240,30 @@ impl PartialEq for RuleMatcher {
             (Self::Suffix(a), Self::Suffix(b))
             | (Self::Prefix(a), Self::Prefix(b))
             | (Self::WholeWord(a), Self::WholeWord(b)) => a == b,
+            (
+                Self::StemChange {
+                    stem: s1,
+                    endings: e1,
+                    ascii_lower_only: a1,
+                },
+                Self::StemChange {
+                    stem: s2,
+                    endings: e2,
+                    ascii_lower_only: a2,
+                },
+            ) => s1 == s2 && e1 == e2 && a1 == a2,
+            (Self::EsPronominal, Self::EsPronominal)
+            | (Self::EsAccentedDoubleEnclitic, Self::EsAccentedDoubleEnclitic)
+            | (Self::EsAccentedSingleEnclitic, Self::EsAccentedSingleEnclitic)
+            | (Self::EsShortImperativeEnclitic, Self::EsShortImperativeEnclitic) => true,
+            (Self::DeSeparatedPrefix(a), Self::DeSeparatedPrefix(b)) => a == b,
+            (Self::DeBasicPastParticiple { ending: a }, Self::DeBasicPastParticiple { ending: b }) => {
+                a == b
+            }
+            (
+                Self::DeSeparablePastParticiple { ending: a },
+                Self::DeSeparablePastParticiple { ending: b },
+            ) => a == b,
             (Self::Regex(a), Self::Regex(b)) => a.as_str() == b.as_str(),
             _ => false,
         }
@@ -62,7 +278,69 @@ impl RuleMatcher {
             Self::Suffix(lit) => text.ends_with(lit.as_str()),
             Self::Prefix(lit) => text.starts_with(lit.as_str()),
             Self::WholeWord(lit) => text == lit.as_str(),
+            Self::StemChange {
+                stem,
+                endings,
+                ascii_lower_only,
+            } => match_stem_change(text, stem, endings, *ascii_lower_only),
+            Self::EsPronominal => match_es_pronominal(text).is_some(),
+            Self::EsAccentedDoubleEnclitic => match_es_accented_double_enclitic(text).is_some(),
+            Self::EsAccentedSingleEnclitic => match_es_accented_single_enclitic(text).is_some(),
+            Self::EsShortImperativeEnclitic => match_es_short_imperative_enclitic(text).is_some(),
+            Self::DeSeparatedPrefix(prefix) => match_de_separated_prefix(text, prefix).is_some(),
+            Self::DeBasicPastParticiple { ending } => {
+                match_de_basic_past_participle(text, ending).is_some()
+            }
+            Self::DeSeparablePastParticiple { ending } => {
+                match_de_separable_past_participle(text, ending).is_some()
+            }
             Self::Regex(re) => re.is_match(text).unwrap_or(false),
+        }
+    }
+
+    /// Returns the distinct trailing characters this matcher can match, if bounded and non-empty.
+    fn suffix_last_chars(&self) -> Option<SmallVec<[char; 6]>> {
+        let mut out: SmallVec<[char; 6]> = SmallVec::new();
+        match self {
+            Self::Suffix(s) if !s.is_empty() => {
+                out.push(s.chars().next_back().unwrap());
+                Some(out)
+            }
+            Self::StemChange { endings, .. } => {
+                if endings.is_empty() || endings.iter().any(|e| e.is_empty()) {
+                    return None;
+                }
+                for ending in endings {
+                    let ch = ending.chars().next_back().unwrap();
+                    if !out.contains(&ch) {
+                        out.push(ch);
+                    }
+                }
+                Some(out)
+            }
+            Self::EsPronominal => {
+                out.push('r');
+                Some(out)
+            }
+            Self::EsAccentedDoubleEnclitic => {
+                out.extend(['o', 'a', 's']);
+                Some(out)
+            }
+            Self::EsAccentedSingleEnclitic | Self::EsShortImperativeEnclitic => {
+                out.extend(['e', 's', 'o', 'a']);
+                Some(out)
+            }
+            Self::DeSeparatedPrefix(p) if !p.is_empty() => {
+                out.push(p.chars().next_back().unwrap());
+                Some(out)
+            }
+            Self::DeBasicPastParticiple { ending } | Self::DeSeparablePastParticiple { ending }
+                if !ending.is_empty() =>
+            {
+                out.push(ending.chars().next_back().unwrap());
+                Some(out)
+            }
+            _ => None,
         }
     }
 
@@ -70,6 +348,13 @@ impl RuleMatcher {
     pub fn pattern_str(&self) -> &str {
         match self {
             Self::Suffix(lit) | Self::Prefix(lit) | Self::WholeWord(lit) => lit.as_str(),
+            Self::StemChange { stem, .. } | Self::DeSeparatedPrefix(stem) => stem,
+            Self::DeBasicPastParticiple { ending }
+            | Self::DeSeparablePastParticiple { ending } => ending,
+            Self::EsPronominal
+            | Self::EsAccentedDoubleEnclitic
+            | Self::EsAccentedSingleEnclitic
+            | Self::EsShortImperativeEnclitic => "",
             Self::Regex(re) => {
                 let s = re.as_str();
                 s.strip_suffix('$').unwrap_or(s)
@@ -88,15 +373,28 @@ impl RuleMatcher {
 }
 
 /// Fast per-transform rule dispatch index replacing giant combined alternation regexes.
+///
+/// Transforms whose rules all constrain their trailing character use [`TransformIndex::SuffixLastChar`]
+/// and participate in [`LanguageTransformer`]'s top-level `suffix_transforms_by_last_char` index.
+/// Transforms mixing suffix-constrained rules with prefix/whole-word/unconstrained rules use
+/// [`TransformIndex::Mixed`] to skip non-matching rules in O(1) while preserving exact rule order.
 #[derive(Debug, Clone)]
 pub enum TransformIndex {
-    /// Every rule is a non-empty literal suffix, bucketed by its trailing character.
+    /// Every rule constrains its trailing character, bucketed by that trailing character.
     SuffixLastChar(FastHashMap<char, SmallVec<[u16; 8]>>),
     /// Every rule is a non-empty literal prefix, bucketed by its leading character.
     PrefixFirstChar(FastHashMap<char, SmallVec<[u16; 8]>>),
     /// Every rule is a literal whole-word match, keyed by exact text.
     WholeWord(FastHashMap<CompactString, SmallVec<[u16; 4]>>),
-    /// Mixed or regex-based rules checked linearly in rule order.
+    /// Heterogeneous transform: suffix, prefix, and whole-word rules are indexed alongside a
+    /// smaller `always_check` tail, evaluated in ascending original rule order.
+    Mixed {
+        suffix_by_last_char: FastHashMap<char, SmallVec<[u16; 8]>>,
+        prefix_by_first_char: FastHashMap<char, SmallVec<[u16; 8]>>,
+        whole_word: FastHashMap<CompactString, SmallVec<[u16; 4]>>,
+        always_check: Vec<u16>,
+    },
+    /// Empty or fully unconstrained rule list scanned linearly in rule order.
     ScanAll,
 }
 
@@ -107,13 +405,14 @@ impl TransformIndex {
         }
         if rules
             .iter()
-            .all(|r| matches!(&r.matcher, RuleMatcher::Suffix(s) if !s.is_empty()))
+            .all(|r| r.matcher.suffix_last_chars().is_some())
         {
             let mut map: FastHashMap<char, SmallVec<[u16; 8]>> = FastHashMap::new();
             for (idx, rule) in rules.iter().enumerate() {
-                if let RuleMatcher::Suffix(s) = &rule.matcher {
-                    let ch = s.chars().next_back().unwrap();
-                    map.entry(ch).or_default().push(idx as u16);
+                if let Some(chars) = rule.matcher.suffix_last_chars() {
+                    for ch in chars {
+                        map.entry(ch).or_default().push(idx as u16);
+                    }
                 }
             }
             return Self::SuffixLastChar(map);
@@ -143,7 +442,44 @@ impl TransformIndex {
             }
             return Self::WholeWord(map);
         }
-        Self::ScanAll
+
+        let mut suffix_by_last_char: FastHashMap<char, SmallVec<[u16; 8]>> = FastHashMap::new();
+        let mut prefix_by_first_char: FastHashMap<char, SmallVec<[u16; 8]>> = FastHashMap::new();
+        let mut whole_word: FastHashMap<CompactString, SmallVec<[u16; 4]>> = FastHashMap::new();
+        let mut always_check: Vec<u16> = Vec::new();
+
+        for (idx, rule) in rules.iter().enumerate() {
+            let r_idx = idx as u16;
+            if let Some(chars) = rule.matcher.suffix_last_chars() {
+                for ch in chars {
+                    suffix_by_last_char.entry(ch).or_default().push(r_idx);
+                }
+            } else if let RuleMatcher::Prefix(p) = &rule.matcher {
+                if let Some(ch) = p.chars().next() {
+                    prefix_by_first_char.entry(ch).or_default().push(r_idx);
+                } else {
+                    always_check.push(r_idx);
+                }
+            } else if let RuleMatcher::WholeWord(w) = &rule.matcher {
+                whole_word.entry(w.clone()).or_default().push(r_idx);
+            } else {
+                always_check.push(r_idx);
+            }
+        }
+
+        if suffix_by_last_char.is_empty()
+            && prefix_by_first_char.is_empty()
+            && whole_word.is_empty()
+        {
+            return Self::ScanAll;
+        }
+
+        Self::Mixed {
+            suffix_by_last_char,
+            prefix_by_first_char,
+            whole_word,
+            always_check,
+        }
     }
 }
 
@@ -598,6 +934,41 @@ impl LanguageTransformer {
                     }
                 }
             }
+            TransformIndex::Mixed {
+                suffix_by_last_char,
+                prefix_by_first_char,
+                whole_word,
+                always_check,
+            } => {
+                let mut candidates: SmallVec<[u16; 32]> = SmallVec::new();
+                if !suffix_by_last_char.is_empty() {
+                    if let Some(last_ch) = text.chars().next_back() {
+                        if let Some(indices) = suffix_by_last_char.get(&last_ch) {
+                            candidates.extend_from_slice(indices);
+                        }
+                    }
+                }
+                if !prefix_by_first_char.is_empty() {
+                    if let Some(first_ch) = text.chars().next() {
+                        if let Some(indices) = prefix_by_first_char.get(&first_ch) {
+                            candidates.extend_from_slice(indices);
+                        }
+                    }
+                }
+                if !whole_word.is_empty() {
+                    if let Some(indices) = whole_word.get(text) {
+                        candidates.extend_from_slice(indices);
+                    }
+                }
+                if !always_check.is_empty() {
+                    candidates.extend_from_slice(always_check);
+                }
+                candidates.sort_unstable();
+                candidates.dedup();
+                for j in candidates {
+                    try_rule(j as usize);
+                }
+            }
             TransformIndex::ScanAll => {
                 for j in 0..transform.rules.len() {
                     try_rule(j);
@@ -907,8 +1278,7 @@ impl Display for DeinflectFnType {
     }
 }
 /// Holds every deinflect variant.
-#[derive(Debug, Clone, Derivative)]
-#[derivative(PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeinflectFnType {
     /// Replace a trailing suffix using `inflected` / `deinflected`.
     GenericSuffix,
@@ -920,15 +1290,14 @@ pub enum DeinflectFnType {
     EnCreatePhrasalVerbInflection,
     /// English phrasal verb with an interposed object.
     EnPhrasalVerbInterposedObjectRule,
-    /// Stem-changing rule parameterized by stem and ending regexes.
+    /// Stem-changing rule parameterized by stem replacement and literal ending list.
     GenericStemChange {
         /// Inflected stem substring to replace.
         stem_from: &'static str,
         /// Dictionary-form stem replacement.
         stem_to: &'static str,
-        /// Regex matching the inflected ending.
-        #[derivative(PartialEq(compare_with = "partialeq_static_regex"))]
-        ending_re: Arc<Regex>,
+        /// Literal inflected endings matching the suffix of the word.
+        endings: SmallVec<[&'static str; 6]>,
         /// Dictionary-form ending replacement.
         ending_to: &'static str,
     },
@@ -944,9 +1313,8 @@ pub enum DeinflectFnType {
         default_stem_from: &'static str,
         /// Default dictionary stem.
         default_stem_to: &'static str,
-        /// Regex matching the inflected ending.
-        #[derivative(PartialEq(compare_with = "partialeq_static_regex"))]
-        ending_re: Arc<Regex>,
+        /// Literal inflected endings matching the suffix of the word.
+        endings: SmallVec<[&'static str; 6]>,
         /// Dictionary-form ending replacement.
         ending_to: &'static str,
     },
@@ -960,11 +1328,6 @@ pub enum DeinflectFnType {
     DeBasicPastParticiple,
     /// German separable verb past participle (`-ge-`) rule.
     DeSeparablePastParticiple,
-}
-
-/// Compares two `Arc<Regex>` references by their pattern strings.
-pub fn partialeq_static_regex(x: &Arc<Regex>, y: &Arc<Regex>) -> bool {
-    x.as_str() == y.as_str()
 }
 
 /// Trait for Rule's to deinflect text
@@ -1004,74 +1367,83 @@ pub trait RuleDeinflectFnTrait: 'static {
                 Self::english_create_phrasal_verb_interposed_object_rule(text)
             }
             DeinflectFnType::Pronominal => {
-                let regex_to_use = self
-                    .matcher()
-                    .as_regex()
-                    .expect("Pronominal rule requires Regex matcher");
-                let captures = regex_to_use.captures(text).unwrap().unwrap();
-                let verb_stem = captures.get(2).unwrap().as_str();
-                let verb_ending = captures.get(3).unwrap().as_str();
-                format!("{}{}{}", verb_stem, verb_ending, "se")
+                if let Some(verb_with_ending) = match_es_pronominal(text) {
+                    let mut out = String::with_capacity(verb_with_ending.len() + 2);
+                    out.push_str(verb_with_ending);
+                    out.push_str("se");
+                    out
+                } else {
+                    text.to_string()
+                }
             }
             DeinflectFnType::EsStripEncliticAndAccent => {
-                let regex_to_use = self
-                    .matcher()
-                    .as_regex()
-                    .expect("EsStripEncliticAndAccent rule requires Regex matcher");
-                let captures = regex_to_use.captures(text).unwrap().unwrap();
-                let stem = captures.get(1).unwrap().as_str();
-                stem.chars()
-                    .map(|c| match c {
-                        'á' => 'a',
-                        'é' => 'e',
-                        'í' => 'i',
-                        'ó' => 'o',
-                        'ú' => 'u',
-                        other => other,
-                    })
-                    .collect()
+                let stem = match self.matcher() {
+                    RuleMatcher::EsAccentedDoubleEnclitic => {
+                        match_es_accented_double_enclitic(text)
+                    }
+                    RuleMatcher::EsAccentedSingleEnclitic => {
+                        match_es_accented_single_enclitic(text)
+                    }
+                    RuleMatcher::EsShortImperativeEnclitic => {
+                        match_es_short_imperative_enclitic(text)
+                    }
+                    _ => None,
+                };
+                if let Some(stem) = stem {
+                    let mut out = String::with_capacity(stem.len());
+                    for c in stem.chars() {
+                        out.push(match c {
+                            'á' => 'a',
+                            'é' => 'e',
+                            'í' => 'i',
+                            'ó' => 'o',
+                            'ú' => 'u',
+                            other => other,
+                        });
+                    }
+                    out
+                } else {
+                    text.to_string()
+                }
             }
             DeinflectFnType::DeSeparatedPrefix => {
-                let regex_to_use = self
-                    .matcher()
-                    .as_regex()
-                    .expect("DeSeparatedPrefix rule requires Regex matcher");
-                let captures = regex_to_use.captures(text).unwrap().unwrap();
-                let verb = captures.get(1).unwrap().as_str();
-                format!("{verb} {}", self.deinflected())
+                if let RuleMatcher::DeSeparatedPrefix(prefix) = self.matcher() {
+                    if let Some(verb) = match_de_separated_prefix(text, prefix) {
+                        return format!("{verb} {}", self.deinflected());
+                    }
+                }
+                text.to_string()
             }
             DeinflectFnType::DeBasicPastParticiple => {
-                let regex_to_use = self
-                    .matcher()
-                    .as_regex()
-                    .expect("DeBasicPastParticiple rule requires Regex matcher");
-                let captures = regex_to_use.captures(text).unwrap().unwrap();
-                let stem = captures.get(1).unwrap().as_str();
-                format!("{stem}{}", self.deinflected())
+                if let RuleMatcher::DeBasicPastParticiple { ending } = self.matcher() {
+                    if let Some(stem) = match_de_basic_past_participle(text, ending) {
+                        return format!("{stem}{}", self.deinflected());
+                    }
+                }
+                text.to_string()
             }
             DeinflectFnType::DeSeparablePastParticiple => {
-                let regex_to_use = self
-                    .matcher()
-                    .as_regex()
-                    .expect("DeSeparablePastParticiple rule requires Regex matcher");
-                let captures = regex_to_use.captures(text).unwrap().unwrap();
-                let prefix = captures.get(1).unwrap().as_str();
-                let stem = captures.get(2).unwrap().as_str();
-                format!("{prefix}{stem}{}", self.deinflected())
+                if let RuleMatcher::DeSeparablePastParticiple { ending } = self.matcher() {
+                    if let Some((prefix, stem)) = match_de_separable_past_participle(text, ending)
+                    {
+                        return format!("{prefix}{stem}{}", self.deinflected());
+                    }
+                }
+                text.to_string()
             }
             DeinflectFnType::GenericStemChange {
                 stem_from,
                 stem_to,
-                ending_re,
+                endings,
                 ending_to,
-            } => self.deinflect_generic_stem_change(text, stem_from, stem_to, &ending_re, ending_to),
+            } => self.deinflect_generic_stem_change(text, stem_from, stem_to, &endings, ending_to),
             DeinflectFnType::SpecialCasedStemChange {
                 prefix,
                 special_stem_from,
                 special_stem_to,
                 default_stem_from,
                 default_stem_to,
-                ending_re,
+                endings,
                 ending_to,
             } => self.deinflect_special_cased_stem_change(
                 text,
@@ -1080,10 +1452,27 @@ pub trait RuleDeinflectFnTrait: 'static {
                 special_stem_to,
                 default_stem_from,
                 default_stem_to,
-                &ending_re,
+                &endings,
                 ending_to,
             ),
         }
+    }
+
+    /// Replace the first matching ending in `endings` on `text` with `ending_to`.
+    #[inline]
+    fn replace_matching_ending(text: String, endings: &[&'static str], ending_to: &str) -> String {
+        for &ending in endings {
+            if let Some(stem) = text.strip_suffix(ending) {
+                if ending_to.is_empty() && stem.len() == text.len() {
+                    return text;
+                }
+                let mut out = String::with_capacity(stem.len() + ending_to.len());
+                out.push_str(stem);
+                out.push_str(ending_to);
+                return out;
+            }
+        }
+        text
     }
 
     /// Deinflects a verb with a standard stem change (e.g., e->ie, o->ue).
@@ -1092,12 +1481,11 @@ pub trait RuleDeinflectFnTrait: 'static {
         text: &str,
         stem_from: &'static str,
         stem_to: &'static str,
-        ending_re: &Regex,
+        endings: &[&'static str],
         ending_to: &'static str,
     ) -> String {
         let after_stem_replace = text.replacen(stem_from, stem_to, 1);
-        let final_text = ending_re.replace(&after_stem_replace, ending_to);
-        final_text.to_string()
+        Self::replace_matching_ending(after_stem_replace, endings, ending_to)
     }
 
     /// Deinflects a stem-changing verb that has a special case,
@@ -1111,7 +1499,7 @@ pub trait RuleDeinflectFnTrait: 'static {
         special_stem_to: &'static str,
         default_stem_from: &'static str,
         default_stem_to: &'static str,
-        ending_re: &Regex,
+        endings: &[&'static str],
         ending_to: &'static str,
     ) -> String {
         let (stem_from, stem_to) = if text.starts_with(special_case_prefix) {
@@ -1120,8 +1508,7 @@ pub trait RuleDeinflectFnTrait: 'static {
             (default_stem_from, default_stem_to)
         };
         let after_stem_replace = text.replacen(stem_from, stem_to, 1);
-        let final_text = ending_re.replace(&after_stem_replace, ending_to);
-        final_text.to_string()
+        Self::replace_matching_ending(after_stem_replace, endings, ending_to)
     }
 
     /// Replaces a matching trailing suffix on `text` with `self.deinflected()`.
@@ -1485,18 +1872,71 @@ mod language_transformer_tests {
 
     #[test]
     fn literal_suffix_rules_compile_zero_regexes_and_prefix_whole_word_and_cycles_work() {
-        use crate::transforms::inflection;
+        use crate::{
+            de::de_transforms::GERMAN_TRANSFORMS_DESCRIPTOR,
+            es::es_transforms::SPANISH_TRANSFORMS_DESCRIPTOR,
+            transforms::inflection,
+        };
 
-        // Every Japanese rule is literal (zero Regex instances).
-        let mut ja = LanguageTransformer::new();
-        ja.add_descriptor(&JAPANESE_TRANSFORMS_DESCRIPTOR).unwrap();
-        let regex_count = ja
-            .transforms
-            .iter()
-            .flat_map(|t| t.rules.iter())
-            .filter(|r| matches!(r.matcher, RuleMatcher::Regex(_)))
-            .count();
-        assert_eq!(regex_count, 0);
+        // Every Japanese, Spanish, and German rule compiles with ZERO Regex instances.
+        for (lang, desc) in [
+            ("ja", &*JAPANESE_TRANSFORMS_DESCRIPTOR),
+            ("es", &*SPANISH_TRANSFORMS_DESCRIPTOR),
+            ("de", &*GERMAN_TRANSFORMS_DESCRIPTOR),
+        ] {
+            let mut lt = LanguageTransformer::new();
+            lt.add_descriptor(desc).unwrap();
+            let regex_count = lt
+                .transforms
+                .iter()
+                .flat_map(|t| t.rules.iter())
+                .filter(|r| matches!(r.matcher, RuleMatcher::Regex(_)))
+                .count();
+            assert_eq!(regex_count, 0, "expected 0 regex rules for language {lang}");
+        }
+
+        // Verify Spanish pronominal / enclitics and German separated prefixes / participles.
+        let mut es = LanguageTransformer::new();
+        es.add_descriptor(&SPANISH_TRANSFORMS_DESCRIPTOR).unwrap();
+        let es_cands: Vec<String> = es
+            .transform("me siento")
+            .into_iter()
+            .map(|t| t.text.to_string())
+            .collect();
+        let es_refl: Vec<String> = es
+            .transform("se sentir")
+            .into_iter()
+            .map(|t| t.text.to_string())
+            .collect();
+        assert!(es_refl.contains(&"sentirse".to_string()), "es_refl={es_refl:?}");
+        assert!(!es_cands.is_empty());
+        let es_encl: Vec<String> = es
+            .transform("dándomelo")
+            .into_iter()
+            .map(|t| t.text.to_string())
+            .collect();
+        assert!(es_encl.contains(&"dar".to_string()), "es_encl={es_encl:?}");
+        let es_imp: Vec<String> = es
+            .transform("dime")
+            .into_iter()
+            .map(|t| t.text.to_string())
+            .collect();
+        assert!(es_imp.contains(&"decir".to_string()) || es_imp.contains(&"di".to_string()));
+
+        let mut de = LanguageTransformer::new();
+        de.add_descriptor(&GERMAN_TRANSFORMS_DESCRIPTOR).unwrap();
+        let de_sep: Vec<String> = de
+            .transform("macht die Tür auf")
+            .into_iter()
+            .map(|t| t.text.to_string())
+            .collect();
+        assert!(de_sep.contains(&"macht auf".to_string()), "de_sep={de_sep:?}");
+        let de_part: Vec<String> = de
+            .transform("aufgemacht")
+            .into_iter()
+            .map(|t| t.text.to_string())
+            .collect();
+        assert!(de_part.contains(&"aufmachen".to_string()), "de_part={de_part:?}");
 
         // Prefix + WholeWord + Cycle detection regression test on a small synthetic descriptor.
         static CONDS: LazyLock<ConditionMap> = LazyLock::new(|| {

@@ -2,7 +2,6 @@
 
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
 use indexmap::IndexMap;
 
 use crate::{
@@ -90,10 +89,9 @@ fn separated_prefix_rule(
     conditions_in: &'static [&'static str],
     conditions_out: &'static [&'static str],
 ) -> Rule {
-    let pattern = format!("^([{GERMAN_LETTERS}]+) .+ {prefix}$");
     Rule {
         rule_type: RuleType::Other,
-        matcher: RuleMatcher::Regex(Regex::new(&pattern).unwrap()),
+        matcher: RuleMatcher::DeSeparatedPrefix(prefix),
         deinflected: Some(prefix),
         deinflect_fn: DeinflectFnType::DeSeparatedPrefix,
         inflected_str: None,
@@ -103,14 +101,11 @@ fn separated_prefix_rule(
 }
 
 fn get_basic_past_participles() -> Vec<Rule> {
-    let weak_re = Regex::new(&format!("^ge([{GERMAN_LETTERS}]+)t$")).unwrap();
-    let strong_re = Regex::new(&format!("^ge([{GERMAN_LETTERS}]+)en$")).unwrap();
-
     ["n", "en"]
         .into_iter()
         .map(|suffix| Rule {
             rule_type: RuleType::Other,
-            matcher: RuleMatcher::Regex(weak_re.clone()),
+            matcher: RuleMatcher::DeBasicPastParticiple { ending: "t" },
             deinflected: Some(suffix),
             deinflect_fn: DeinflectFnType::DeBasicPastParticiple,
             inflected_str: None,
@@ -119,7 +114,7 @@ fn get_basic_past_participles() -> Vec<Rule> {
         })
         .chain(std::iter::once(Rule {
             rule_type: RuleType::Other,
-            matcher: RuleMatcher::Regex(strong_re),
+            matcher: RuleMatcher::DeBasicPastParticiple { ending: "en" },
             deinflected: Some("en"),
             deinflect_fn: DeinflectFnType::DeBasicPastParticiple,
             inflected_str: None,
@@ -130,17 +125,11 @@ fn get_basic_past_participles() -> Vec<Rule> {
 }
 
 fn get_separable_past_participles() -> Vec<Rule> {
-    let prefix_disjunction = SEPARABLE_PREFIXES.join("|");
-    let weak_re =
-        Regex::new(&format!("^({prefix_disjunction})ge([{GERMAN_LETTERS}]+)t$")).unwrap();
-    let strong_re =
-        Regex::new(&format!("^({prefix_disjunction})ge([{GERMAN_LETTERS}]+)en$")).unwrap();
-
     ["n", "en"]
         .into_iter()
         .map(|suffix| Rule {
             rule_type: RuleType::Other,
-            matcher: RuleMatcher::Regex(weak_re.clone()),
+            matcher: RuleMatcher::DeSeparablePastParticiple { ending: "t" },
             deinflected: Some(suffix),
             deinflect_fn: DeinflectFnType::DeSeparablePastParticiple,
             inflected_str: None,
@@ -149,7 +138,7 @@ fn get_separable_past_participles() -> Vec<Rule> {
         })
         .chain(std::iter::once(Rule {
             rule_type: RuleType::Other,
-            matcher: RuleMatcher::Regex(strong_re),
+            matcher: RuleMatcher::DeSeparablePastParticiple { ending: "en" },
             deinflected: Some("en"),
             deinflect_fn: DeinflectFnType::DeSeparablePastParticiple,
             inflected_str: None,
