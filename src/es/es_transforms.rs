@@ -643,43 +643,43 @@ static ES_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                     inflection("íamos", "", &["v"], &["v"], RuleType::Suffix),
                     inflection("íais", "", &["v"], &["v"], RuleType::Suffix),
                     inflection("ían", "", &["v"], &["v"], RuleType::Suffix),
-                    // Irregular verbs
+                    // Irregular verbs (Suffix supports prefixed compounds like exponer, obtener, prevenir, deshacer)
                     // decir
-                    inflection("diría", "decir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("dirías", "decir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("diríamos", "decir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("diríais", "decir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("dirían", "decir", &["v"], &["v"], RuleType::WholeWord),
+                    inflection("diría", "decir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("dirías", "decir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("diríamos", "decir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("diríais", "decir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("dirían", "decir", &["v"], &["v"], RuleType::Suffix),
                     // hacer
-                    inflection("haría", "hacer", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("harías", "hacer", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("haríamos", "hacer", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("haríais", "hacer", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("harían", "hacer", &["v"], &["v"], RuleType::WholeWord),
+                    inflection("haría", "hacer", &["v"], &["v"], RuleType::Suffix),
+                    inflection("harías", "hacer", &["v"], &["v"], RuleType::Suffix),
+                    inflection("haríamos", "hacer", &["v"], &["v"], RuleType::Suffix),
+                    inflection("haríais", "hacer", &["v"], &["v"], RuleType::Suffix),
+                    inflection("harían", "hacer", &["v"], &["v"], RuleType::Suffix),
                     // poner
-                    inflection("pondría", "poner", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("pondrías", "poner", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("pondríamos", "poner", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("pondríais", "poner", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("pondrían", "poner", &["v"], &["v"], RuleType::WholeWord),
+                    inflection("pondría", "poner", &["v"], &["v"], RuleType::Suffix),
+                    inflection("pondrías", "poner", &["v"], &["v"], RuleType::Suffix),
+                    inflection("pondríamos", "poner", &["v"], &["v"], RuleType::Suffix),
+                    inflection("pondríais", "poner", &["v"], &["v"], RuleType::Suffix),
+                    inflection("pondrían", "poner", &["v"], &["v"], RuleType::Suffix),
                     // salir
-                    inflection("saldría", "salir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("saldrías", "salir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("saldríamos", "salir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("saldríais", "salir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("saldrían", "salir", &["v"], &["v"], RuleType::WholeWord),
+                    inflection("saldría", "salir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("saldrías", "salir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("saldríamos", "salir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("saldríais", "salir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("saldrían", "salir", &["v"], &["v"], RuleType::Suffix),
                     // tener
-                    inflection("tendría", "tener", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("tendrías", "tener", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("tendríamos", "tener", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("tendríais", "tener", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("tendrían", "tener", &["v"], &["v"], RuleType::WholeWord),
+                    inflection("tendría", "tener", &["v"], &["v"], RuleType::Suffix),
+                    inflection("tendrías", "tener", &["v"], &["v"], RuleType::Suffix),
+                    inflection("tendríamos", "tener", &["v"], &["v"], RuleType::Suffix),
+                    inflection("tendríais", "tener", &["v"], &["v"], RuleType::Suffix),
+                    inflection("tendrían", "tener", &["v"], &["v"], RuleType::Suffix),
                     // venir
-                    inflection("vendría", "venir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("vendrías", "venir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("vendríamos", "venir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("vendríais", "venir", &["v"], &["v"], RuleType::WholeWord),
-                    inflection("vendrían", "venir", &["v"], &["v"], RuleType::WholeWord),
+                    inflection("vendría", "venir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("vendrías", "venir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("vendríamos", "venir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("vendríais", "venir", &["v"], &["v"], RuleType::Suffix),
+                    inflection("vendrían", "venir", &["v"], &["v"], RuleType::Suffix),
                     // querer
                     inflection("querría", "querer", &["v"], &["v"], RuleType::WholeWord),
                     inflection("querrías", "querer", &["v"], &["v"], RuleType::WholeWord),
@@ -1851,7 +1851,7 @@ pub(crate) static ES_LL_NY_TESTS: LazyLock<[TransformTest; 2]> = LazyLock::new(|
     ]
 });
 
-pub(crate) static ES_ORTHOGRAPHIC_SUBJUNCTIVE_TESTS: LazyLock<[TransformTest; 6]> =
+pub(crate) static ES_ORTHOGRAPHIC_SUBJUNCTIVE_TESTS: LazyLock<[TransformTest; 7]> =
     LazyLock::new(|| {
         [
             TransformTest {
@@ -1907,6 +1907,14 @@ pub(crate) static ES_ORTHOGRAPHIC_SUBJUNCTIVE_TESTS: LazyLock<[TransformTest; 6]
                     inner: "conozca",
                     rule: "v",
                     reasons: vec!["present subjunctive"],
+                }],
+            },
+            TransformTest {
+                term: "exponer",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "expondría",
+                    rule: "v",
+                    reasons: vec!["conditional"],
                 }],
             },
         ]
