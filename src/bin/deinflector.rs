@@ -828,4 +828,13 @@ mod tests {
             Vec::<usize>::new()
         );
     }
+
+    #[test]
+    fn spanish_prefixed_irregular_participle() {
+        let mlt = MultiLanguageTransformer::default();
+        assert_eq!(
+            find_matched_token_indices(&mlt, "es", "prever", &to_strings(&["como", "estaba", "previsto"])),
+            vec![2]
+        );
+    }
 }

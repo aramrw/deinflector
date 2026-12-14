@@ -1037,16 +1037,25 @@ static ES_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                     inflection("ado", "ar", &["adj"], &["v_ar"], RuleType::Suffix),
                     inflection("ido", "er", &["adj"], &["v_er"], RuleType::Suffix),
                     inflection("ido", "ir", &["adj"], &["v_ir"], RuleType::Suffix),
-                    // IRREGULAR PAST PARTICIPLES
+                    // IRREGULAR PAST PARTICIPLES (Suffix supports prefixed compounds like previsto, propuesto, deshecho, inscrito)
                     inflection("oído", "oír", &["adj"], &["v"], RuleType::Suffix),
-                    inflection("dicho", "decir", &["adj"], &["v"], RuleType::WholeWord),
-                    inflection("escrito", "escribir", &["adj"], &["v"], RuleType::WholeWord),
-                    inflection("hecho", "hacer", &["adj"], &["v"], RuleType::WholeWord),
-                    inflection("muerto", "morir", &["adj"], &["v"], RuleType::WholeWord),
-                    inflection("puesto", "poner", &["adj"], &["v"], RuleType::WholeWord),
-                    inflection("roto", "romper", &["adj"], &["v"], RuleType::WholeWord),
-                    inflection("visto", "ver", &["adj"], &["v"], RuleType::WholeWord),
-                    inflection("vuelto", "volver", &["adj"], &["v"], RuleType::WholeWord),
+                    inflection("dicho", "decir", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("scrito", "scribir", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("hecho", "hacer", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("satisfecho", "satisfacer", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("muerto", "morir", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("puesto", "poner", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("roto", "romper", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("visto", "ver", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("provisto", "proveer", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("vuelto", "volver", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("abierto", "abrir", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("cubierto", "cubrir", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("frito", "freír", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("impreso", "imprimir", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("resuelto", "resolver", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("disuelto", "disolver", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("absuelto", "absolver", &["adj"], &["v"], RuleType::Suffix),
                 ],
                 i18n: None,
             },
@@ -1492,7 +1501,7 @@ pub(crate) static ES_FEMININE_ADJECTIVE_TESTS: LazyLock<[TransformTest; 4]> = La
     ]
 });
 
-pub(crate) static ES_PARTICIPLE_TESTS: LazyLock<[TransformTest; 7]> = LazyLock::new(|| {
+pub(crate) static ES_PARTICIPLE_TESTS: LazyLock<[TransformTest; 16]> = LazyLock::new(|| {
     [
         TransformTest {
             term: "discutir",
@@ -1565,6 +1574,87 @@ pub(crate) static ES_PARTICIPLE_TESTS: LazyLock<[TransformTest; 7]> = LazyLock::
             term: "romper",
             sources: vec![LanguageTransformerTestCase {
                 inner: "roto",
+                rule: "v",
+                reasons: vec!["participle"],
+            }],
+        },
+        // Irregular: visto -> ver
+        TransformTest {
+            term: "ver",
+            sources: vec![LanguageTransformerTestCase {
+                inner: "visto",
+                rule: "v",
+                reasons: vec!["participle"],
+            }],
+        },
+        // Prefixed irregular participles
+        TransformTest {
+            term: "prever",
+            sources: vec![
+                LanguageTransformerTestCase {
+                    inner: "previsto",
+                    rule: "v",
+                    reasons: vec!["participle"],
+                },
+                LanguageTransformerTestCase {
+                    inner: "previstas",
+                    rule: "v",
+                    reasons: vec!["participle", "feminine adjective", "plural"],
+                },
+            ],
+        },
+        TransformTest {
+            term: "proponer",
+            sources: vec![LanguageTransformerTestCase {
+                inner: "propuesto",
+                rule: "v",
+                reasons: vec!["participle"],
+            }],
+        },
+        TransformTest {
+            term: "deshacer",
+            sources: vec![LanguageTransformerTestCase {
+                inner: "deshecho",
+                rule: "v",
+                reasons: vec!["participle"],
+            }],
+        },
+        TransformTest {
+            term: "escribir",
+            sources: vec![LanguageTransformerTestCase {
+                inner: "escrito",
+                rule: "v",
+                reasons: vec!["participle"],
+            }],
+        },
+        TransformTest {
+            term: "inscribir",
+            sources: vec![LanguageTransformerTestCase {
+                inner: "inscrito",
+                rule: "v",
+                reasons: vec!["participle"],
+            }],
+        },
+        TransformTest {
+            term: "devolver",
+            sources: vec![LanguageTransformerTestCase {
+                inner: "devuelto",
+                rule: "v",
+                reasons: vec!["participle"],
+            }],
+        },
+        TransformTest {
+            term: "descubrir",
+            sources: vec![LanguageTransformerTestCase {
+                inner: "descubierto",
+                rule: "v",
+                reasons: vec!["participle"],
+            }],
+        },
+        TransformTest {
+            term: "resolver",
+            sources: vec![LanguageTransformerTestCase {
+                inner: "resuelto",
                 rule: "v",
                 reasons: vec!["participle"],
             }],
