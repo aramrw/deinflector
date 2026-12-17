@@ -25,12 +25,20 @@ pub const SEPARABLE_PREFIXES: &[&str] = &[
 
 const GERMAN_LETTERS: &str = "a-zA-ZäöüßÄÖÜẞ";
 
-/// Static [`LanguageTransformDescriptor`] for German (`"de"`).
+/// Static [`LanguageTransformDescriptor`] for German (`"de"`), matching upstream Yomitan.
 pub static GERMAN_TRANSFORMS_DESCRIPTOR: LazyLock<LanguageTransformDescriptor> =
     LazyLock::new(|| LanguageTransformDescriptor {
         language: "de",
         conditions: &DE_CONDITIONS_MAP,
-        transforms: &DE_TRANSFORMS_MAP,
+        transforms: &DE_STRICT_TRANSFORMS_MAP,
+    });
+
+/// Extended German (`"de"`) [`LanguageTransformDescriptor`] for dictionary-less matching.
+pub static GERMAN_EXTENDED_TRANSFORMS_DESCRIPTOR: LazyLock<LanguageTransformDescriptor> =
+    LazyLock::new(|| LanguageTransformDescriptor {
+        language: "de",
+        conditions: &DE_CONDITIONS_MAP,
+        transforms: &DE_EXTENDED_TRANSFORMS_MAP,
     });
 
 /// German grammatical conditions map.
@@ -98,6 +106,36 @@ fn separated_prefix_rule(
         conditions_in,
         conditions_out,
     }
+}
+
+fn get_strict_basic_past_participles() -> Vec<Rule> {
+    ["n", "en"]
+        .into_iter()
+        .map(|suffix| Rule {
+            rule_type: RuleType::Other,
+            matcher: RuleMatcher::DeBasicPastParticiple { ending: "t" },
+            deinflected: Some(suffix),
+            deinflect_fn: DeinflectFnType::DeBasicPastParticiple,
+            inflected_str: None,
+            conditions_in: &[],
+            conditions_out: &["vw"],
+        })
+        .collect()
+}
+
+fn get_strict_separable_past_participles() -> Vec<Rule> {
+    ["n", "en"]
+        .into_iter()
+        .map(|suffix| Rule {
+            rule_type: RuleType::Other,
+            matcher: RuleMatcher::DeSeparablePastParticiple { ending: "t" },
+            deinflected: Some(suffix),
+            deinflect_fn: DeinflectFnType::DeSeparablePastParticiple,
+            inflected_str: None,
+            conditions_in: &[],
+            conditions_out: &["vw"],
+        })
+        .collect()
 }
 
 fn get_basic_past_participles() -> Vec<Rule> {
@@ -181,7 +219,110 @@ fn push_preterite_stem_rules(rules: &mut Vec<Rule>, stem: &str, infinitive: &'st
     ));
 }
 
-static DE_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
+static DE_STRICT_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
+    TransformMap(IndexMap::from([
+        (
+            "nominalization",
+            Transform {
+                name: "nominalization",
+                description: Some("Noun formed from a verb"),
+                rules: vec![
+                    inflection("ung", "en", &[], &["v"], RuleType::Suffix),
+                    inflection("lung", "eln", &[], &["v"], RuleType::Suffix),
+                    inflection("rung", "rn", &[], &["v"], RuleType::Suffix),
+                ],
+                i18n: None,
+            },
+        ),
+        (
+            "-bar",
+            Transform {
+                name: "-bar",
+                description: Some("-able adjective from a verb"),
+                rules: vec![
+                    inflection("bar", "en", &["adj"], &["v"], RuleType::Suffix),
+                    inflection("bar", "n", &["adj"], &["v"], RuleType::Suffix),
+                ],
+                i18n: None,
+            },
+        ),
+        (
+            "negative",
+            Transform {
+                name: "negative",
+                description: Some("Negation"),
+                rules: vec![inflection("un", "", &[], &["adj"], RuleType::Prefix)],
+                i18n: None,
+            },
+        ),
+        (
+            "past participle",
+            Transform {
+                name: "past participle",
+                description: None,
+                rules: get_strict_basic_past_participles()
+                    .into_iter()
+                    .chain(get_strict_separable_past_participles())
+                    .collect(),
+                i18n: None,
+            },
+        ),
+        (
+            "separated prefix",
+            Transform {
+                name: "separated prefix",
+                description: None,
+                rules: SEPARABLE_PREFIXES
+                    .iter()
+                    .map(|&prefix| separated_prefix_rule(prefix, &[], &[]))
+                    .collect(),
+                i18n: None,
+            },
+        ),
+        (
+            "zu-infinitive",
+            Transform {
+                name: "zu-infinitive",
+                description: None,
+                rules: SEPARABLE_PREFIXES
+                    .iter()
+                    .map(|&prefix| {
+                        inflection(
+                            &format!("{prefix}zu"),
+                            prefix,
+                            &[],
+                            &["v"],
+                            RuleType::Prefix,
+                        )
+                    })
+                    .collect(),
+                i18n: None,
+            },
+        ),
+        (
+            "-heit",
+            Transform {
+                name: "-heit",
+                description: Some(
+                    "1. Converts an adjective into a noun and usually denotes an abstract quality of the adjectival root. \
+                     It is often equivalent to the English suffixes -ness, -th, -ty, -dom:\n\
+                     \t schön (“beautiful”) + -heit → Schönheit (“beauty”)\n\
+                     \t neu (“new”) + -heit → Neuheit (“novelty”)\n\
+                     2. Converts concrete nouns into abstract nouns:\n\
+                     \t Kind (“child”) + -heit → Kindheit (“childhood”)\n\
+                     \t Christ (“Christian”) + -heit → Christenheit (“Christendom”)\n",
+                ),
+                rules: vec![
+                    inflection("heit", "", &["n"], &["adj", "n"], RuleType::Suffix),
+                    inflection("keit", "", &["n"], &["adj", "n"], RuleType::Suffix),
+                ],
+                i18n: None,
+            },
+        ),
+    ]))
+});
+
+static DE_EXTENDED_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
     TransformMap(IndexMap::from([
         (
             "nominalization",
@@ -645,10 +786,16 @@ static DE_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                     inflection("estes", "", &["adj"], &["adj"], RuleType::Suffix),
                     inflection("estem", "", &["adj"], &["adj"], RuleType::Suffix),
                     inflection("est", "", &["adj"], &["adj"], RuleType::Suffix),
-                    // Umlaut restoration in comparatives/superlatives (größer -> groß, ältesten -> alt)
-                    generic_stem_change_rule("ä", "a", "", "", &["adj"], &["adj"]),
-                    generic_stem_change_rule("ö", "o", "", "", &["adj"], &["adj"]),
-                    generic_stem_change_rule("ü", "u", "", "", &["adj"], &["adj"]),
+                    // Umlaut restoration in comparatives/superlatives (größer -> groß, ältesten -> alt, größte -> groß)
+                    generic_stem_change_rule("ä", "a", "(eren|erer|eres|erem|ere|er)", "", &["adj"], &["adj"]),
+                    generic_stem_change_rule("ä", "a", "(esten|ester|estes|estem|este|est|sten|ster|stes|stem|ste|st)", "", &["adj"], &["adj"]),
+                    generic_stem_change_rule("ä", "a", "(ßten|ßter|ßtes|ßtem|ßte|ßt)", "ß", &["adj"], &["adj"]),
+                    generic_stem_change_rule("ö", "o", "(eren|erer|eres|erem|ere|er)", "", &["adj"], &["adj"]),
+                    generic_stem_change_rule("ö", "o", "(esten|ester|estes|estem|este|est|sten|ster|stes|stem|ste|st)", "", &["adj"], &["adj"]),
+                    generic_stem_change_rule("ö", "o", "(ßten|ßter|ßtes|ßtem|ßte|ßt)", "ß", &["adj"], &["adj"]),
+                    generic_stem_change_rule("ü", "u", "(eren|erer|eres|erem|ere|er)", "", &["adj"], &["adj"]),
+                    generic_stem_change_rule("ü", "u", "(esten|ester|estes|estem|este|est|sten|ster|stes|stem|ste|st)", "", &["adj"], &["adj"]),
+                    generic_stem_change_rule("ü", "u", "(ßten|ßter|ßtes|ßtem|ßte|ßt)", "ß", &["adj"], &["adj"]),
                 ],
                 i18n: None,
             },
@@ -669,10 +816,19 @@ static DE_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
                     inflection("s", "", &["n"], &["n"], RuleType::Suffix),
                     inflection("ses", "s", &["n"], &["n"], RuleType::Suffix),
                     inflection("se", "s", &["n"], &["n"], RuleType::Suffix),
-                    // Umlauted plurals (Häuser -> Haus, Bücher -> Buch, Hände -> Hand, Väter -> Vater)
-                    generic_stem_change_rule("ä", "a", "", "", &["n"], &["n"]),
-                    generic_stem_change_rule("ö", "o", "", "", &["n"], &["n"]),
-                    generic_stem_change_rule("ü", "u", "", "", &["n"], &["n"]),
+                    // Umlauted plurals (Häuser -> Haus, Hände -> Hand, Äpfel -> Apfel, Gärten -> Garten, Väter -> Vater)
+                    generic_stem_change_rule("ä", "a", "(ern|er|en|e)", "", &["n"], &["n"]),
+                    generic_stem_change_rule("ä", "a", "(eln|el)", "el", &["n"], &["n"]),
+                    generic_stem_change_rule("ä", "a", "en", "en", &["n"], &["n"]),
+                    generic_stem_change_rule("ä", "a", "(ern|er)", "er", &["n"], &["n"]),
+                    generic_stem_change_rule("ö", "o", "(ern|er|en|e)", "", &["n"], &["n"]),
+                    generic_stem_change_rule("ö", "o", "(eln|el)", "el", &["n"], &["n"]),
+                    generic_stem_change_rule("ö", "o", "en", "en", &["n"], &["n"]),
+                    generic_stem_change_rule("ö", "o", "(ern|er)", "er", &["n"], &["n"]),
+                    generic_stem_change_rule("ü", "u", "(ern|er|en|e)", "", &["n"], &["n"]),
+                    generic_stem_change_rule("ü", "u", "(eln|el)", "el", &["n"], &["n"]),
+                    generic_stem_change_rule("ü", "u", "en", "en", &["n"], &["n"]),
+                    generic_stem_change_rule("ü", "u", "(ern|er)", "er", &["n"], &["n"]),
                 ],
                 i18n: None,
             },
@@ -735,15 +891,163 @@ static DE_TRANSFORMS_MAP: LazyLock<TransformMap> = LazyLock::new(|| {
 #[cfg(test)]
 mod detransforms {
     use crate::{
-        de::de_transforms::GERMAN_TRANSFORMS_DESCRIPTOR,
+        de::de_transforms::{
+            GERMAN_EXTENDED_TRANSFORMS_DESCRIPTOR, GERMAN_TRANSFORMS_DESCRIPTOR,
+        },
         ja::ja_transforms::{has_term_reasons, LanguageTransformerTestCase, TransformTest},
         transformer::LanguageTransformer,
     };
 
     #[test]
-    fn transforms() {
+    fn strict_yomitan_transforms() {
         let mut lt = LanguageTransformer::new();
         lt.add_descriptor(&GERMAN_TRANSFORMS_DESCRIPTOR).unwrap();
+
+        let tests = [
+            TransformTest {
+                term: "reinigen",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "reinigung",
+                    rule: "v",
+                    reasons: vec!["nominalization"],
+                }],
+            },
+            TransformTest {
+                term: "säubern",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "säuberung",
+                    rule: "v",
+                    reasons: vec!["nominalization"],
+                }],
+            },
+            TransformTest {
+                term: "entwickeln",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "entwicklung",
+                    rule: "v",
+                    reasons: vec!["nominalization"],
+                }],
+            },
+            TransformTest {
+                term: "essen",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "essbar",
+                    rule: "v",
+                    reasons: vec!["-bar"],
+                }],
+            },
+            TransformTest {
+                term: "liefern",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "lieferbar",
+                    rule: "v",
+                    reasons: vec!["-bar"],
+                }],
+            },
+            TransformTest {
+                term: "möglich",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "unmöglich",
+                    rule: "adj",
+                    reasons: vec!["negative"],
+                }],
+            },
+            TransformTest {
+                term: "schnitzen",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "geschnitzt",
+                    rule: "v",
+                    reasons: vec!["past participle"],
+                }],
+            },
+            TransformTest {
+                term: "scheitern",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "gescheitert",
+                    rule: "v",
+                    reasons: vec!["past participle"],
+                }],
+            },
+            TransformTest {
+                term: "darstellen",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "dargestellt",
+                    rule: "v",
+                    reasons: vec!["past participle"],
+                }],
+            },
+            TransformTest {
+                term: "aufräumen",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "aufzuräumen",
+                    rule: "v",
+                    reasons: vec!["zu-infinitive"],
+                }],
+            },
+            TransformTest {
+                term: "wahr",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "wahrheit",
+                    rule: "adj",
+                    reasons: vec!["-heit"],
+                }],
+            },
+            TransformTest {
+                term: "Kind",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "Kindheit",
+                    rule: "n",
+                    reasons: vec!["-heit"],
+                }],
+            },
+            TransformTest {
+                term: "anwenden",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "anwendbarkeit",
+                    rule: "v",
+                    reasons: vec!["-bar", "-heit"],
+                }],
+            },
+        ];
+
+        for test in &tests {
+            for case in &test.sources {
+                if let Err(e) =
+                    has_term_reasons(&lt, case.inner, test.term, Some(case.rule), Some(&case.reasons))
+                {
+                    panic!("Failed: {e}");
+                }
+            }
+        }
+
+        if let Err(e) = has_term_reasons(
+            &lt,
+            "räum den Tisch auf",
+            "räum auf",
+            None,
+            Some(&vec!["separated prefix"]),
+        ) {
+            panic!("Failed: {e}");
+        }
+
+        for surface in ["Wäre", "wäre"] {
+            let candidates: Vec<String> = lt
+                .transform(surface)
+                .into_iter()
+                .map(|c| c.text.to_string())
+                .collect();
+            assert!(
+                !candidates.iter().any(|c| c == "Ware" || c == "ware" || c == "sein"),
+                "Strict Yomitan German transforms should not rewrite {surface:?} to Ware/ware/sein: {candidates:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn extended_transforms() {
+        let mut lt = LanguageTransformer::new();
+        lt.add_descriptor(&GERMAN_EXTENDED_TRANSFORMS_DESCRIPTOR)
+            .unwrap();
 
         let tests = [
             TransformTest {
@@ -914,18 +1218,30 @@ mod detransforms {
             },
             TransformTest {
                 term: "groß",
-                sources: vec![LanguageTransformerTestCase {
-                    inner: "größer",
-                    rule: "adj",
-                    reasons: vec!["adjective declension", "adjective declension"],
-                }],
+                sources: vec![
+                    LanguageTransformerTestCase {
+                        inner: "größer",
+                        rule: "adj",
+                        reasons: vec!["adjective declension"],
+                    },
+                    LanguageTransformerTestCase {
+                        inner: "größte",
+                        rule: "adj",
+                        reasons: vec!["adjective declension"],
+                    },
+                    LanguageTransformerTestCase {
+                        inner: "größten",
+                        rule: "adj",
+                        reasons: vec!["adjective declension"],
+                    },
+                ],
             },
             TransformTest {
                 term: "alt",
                 sources: vec![LanguageTransformerTestCase {
                     inner: "ältesten",
                     rule: "adj",
-                    reasons: vec!["adjective declension", "adjective declension"],
+                    reasons: vec!["adjective declension"],
                 }],
             },
             TransformTest {
@@ -945,10 +1261,108 @@ mod detransforms {
             },
             TransformTest {
                 term: "haus",
+                sources: vec![
+                    LanguageTransformerTestCase {
+                        inner: "häuser",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                    LanguageTransformerTestCase {
+                        inner: "häusern",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                ],
+            },
+            TransformTest {
+                term: "hand",
+                sources: vec![
+                    LanguageTransformerTestCase {
+                        inner: "hände",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                    LanguageTransformerTestCase {
+                        inner: "händen",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                ],
+            },
+            TransformTest {
+                term: "vater",
+                sources: vec![
+                    LanguageTransformerTestCase {
+                        inner: "väter",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                    LanguageTransformerTestCase {
+                        inner: "vätern",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                ],
+            },
+            TransformTest {
+                term: "apfel",
+                sources: vec![
+                    LanguageTransformerTestCase {
+                        inner: "äpfel",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                    LanguageTransformerTestCase {
+                        inner: "äpfeln",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                ],
+            },
+            TransformTest {
+                term: "garten",
                 sources: vec![LanguageTransformerTestCase {
-                    inner: "häuser",
+                    inner: "gärten",
                     rule: "n",
-                    reasons: vec!["noun inflection", "noun inflection"],
+                    reasons: vec!["noun inflection"],
+                }],
+            },
+            TransformTest {
+                term: "mutter",
+                sources: vec![
+                    LanguageTransformerTestCase {
+                        inner: "mütter",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                    LanguageTransformerTestCase {
+                        inner: "müttern",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                ],
+            },
+            TransformTest {
+                term: "vogel",
+                sources: vec![
+                    LanguageTransformerTestCase {
+                        inner: "vögel",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                    LanguageTransformerTestCase {
+                        inner: "vögeln",
+                        rule: "n",
+                        reasons: vec!["noun inflection"],
+                    },
+                ],
+            },
+            TransformTest {
+                term: "sein",
+                sources: vec![LanguageTransformerTestCase {
+                    inner: "wäre",
+                    rule: "v",
+                    reasons: vec!["preterite"],
                 }],
             },
             TransformTest {
@@ -979,6 +1393,29 @@ mod detransforms {
             Some(&vec!["separated prefix"]),
         ) {
             panic!("Failed: {e}");
+        }
+
+        for surface in ["Wäre", "wäre"] {
+            let candidates: Vec<String> = lt
+                .transform(surface)
+                .into_iter()
+                .map(|c| c.text.to_string())
+                .collect();
+            assert!(
+                !candidates.iter().any(|c| c == "Ware" || c == "ware"),
+                "Extended German transforms must never rewrite {surface:?} to Ware/ware: {candidates:?}"
+            );
+        }
+        for (surface, bogus) in [("späte", "spate"), ("böse", "bose")] {
+            let candidates: Vec<String> = lt
+                .transform(surface)
+                .into_iter()
+                .map(|c| c.text.to_string())
+                .collect();
+            assert!(
+                !candidates.iter().any(|c| c == bogus),
+                "Positive-degree adjective {surface:?} must not lose umlaut to {bogus:?}: {candidates:?}"
+            );
         }
     }
 }

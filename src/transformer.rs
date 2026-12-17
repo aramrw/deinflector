@@ -1873,7 +1873,9 @@ mod language_transformer_tests {
     #[test]
     fn literal_suffix_rules_compile_zero_regexes_and_prefix_whole_word_and_cycles_work() {
         use crate::{
-            de::de_transforms::GERMAN_TRANSFORMS_DESCRIPTOR,
+            de::de_transforms::{
+                GERMAN_EXTENDED_TRANSFORMS_DESCRIPTOR, GERMAN_TRANSFORMS_DESCRIPTOR,
+            },
             es::es_transforms::SPANISH_TRANSFORMS_DESCRIPTOR,
             transforms::inflection,
         };
@@ -1883,6 +1885,7 @@ mod language_transformer_tests {
             ("ja", &*JAPANESE_TRANSFORMS_DESCRIPTOR),
             ("es", &*SPANISH_TRANSFORMS_DESCRIPTOR),
             ("de", &*GERMAN_TRANSFORMS_DESCRIPTOR),
+            ("de_extended", &*GERMAN_EXTENDED_TRANSFORMS_DESCRIPTOR),
         ] {
             let mut lt = LanguageTransformer::new();
             lt.add_descriptor(desc).unwrap();

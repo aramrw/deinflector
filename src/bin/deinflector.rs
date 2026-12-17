@@ -575,7 +575,7 @@ fn main() {
         }
     }
 
-    let mlt = MultiLanguageTransformer::default();
+    let mlt = MultiLanguageTransformer::extended();
 
     match subcommand.as_str() {
         "serve" => run_serve(&mlt),
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn spanish_atorar_sentence_matches_atorada() {
-        let mlt = MultiLanguageTransformer::default();
+        let mlt = MultiLanguageTransformer::extended();
         let tokens = to_strings(&[
             "Pero",
             "es",
@@ -632,7 +632,7 @@ mod tests {
 
     #[test]
     fn spanish_capitalized_and_reflexive_and_nouns() {
-        let mlt = MultiLanguageTransformer::default();
+        let mlt = MultiLanguageTransformer::extended();
         assert_eq!(
             find_matched_token_indices(&mlt, "es", "atorar", &to_strings(&["Atorada"])),
             vec![0]
@@ -667,7 +667,7 @@ mod tests {
 
     #[test]
     fn spanish_multi_word_target() {
-        let mlt = MultiLanguageTransformer::default();
+        let mlt = MultiLanguageTransformer::extended();
         let tokens = to_strings(&["No", "quiero", "darse", "cuenta", "tarde"]);
         assert_eq!(
             find_matched_token_indices(&mlt, "es", "darse cuenta", &tokens),
@@ -677,7 +677,7 @@ mod tests {
 
     #[test]
     fn german_transforms_and_eszett() {
-        let mlt = MultiLanguageTransformer::default();
+        let mlt = MultiLanguageTransformer::extended();
         assert_eq!(
             find_matched_token_indices(
                 &mlt,
@@ -718,7 +718,7 @@ mod tests {
 
     #[test]
     fn german_split_separable_verbs() {
-        let mlt = MultiLanguageTransformer::default();
+        let mlt = MultiLanguageTransformer::extended();
 
         // "Hör sofort auf!" -> aufhören
         assert_eq!(
@@ -831,10 +831,23 @@ mod tests {
 
     #[test]
     fn spanish_prefixed_irregular_participle() {
-        let mlt = MultiLanguageTransformer::default();
+        let mlt = MultiLanguageTransformer::extended();
         assert_eq!(
             find_matched_token_indices(&mlt, "es", "prever", &to_strings(&["como", "estaba", "previsto"])),
             vec![2]
+        );
+    }
+
+    #[test]
+    fn german_waere_matches_sein_and_not_ware() {
+        let mlt = MultiLanguageTransformer::extended();
+        assert_eq!(
+            find_matched_token_indices(&mlt, "de", "sein", &to_strings(&["Wäre", "gut"])),
+            vec![0]
+        );
+        assert_eq!(
+            find_matched_token_indices(&mlt, "de", "Ware", &to_strings(&["Wäre", "gut"])),
+            Vec::<usize>::new()
         );
     }
 }

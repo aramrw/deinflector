@@ -6,7 +6,9 @@ use rapidhash::HashMapExt as _;
 
 use crate::{
     FastHashMap,
-    de::de_transforms::GERMAN_TRANSFORMS_DESCRIPTOR,
+    de::de_transforms::{
+        GERMAN_EXTENDED_TRANSFORMS_DESCRIPTOR, GERMAN_TRANSFORMS_DESCRIPTOR,
+    },
     en::en_transforms::ENGLISH_TRANSFORMS_DESCRIPTOR,
     es::es_transforms::SPANISH_TRANSFORMS_DESCRIPTOR,
     ja::ja_transforms::JAPANESE_TRANSFORMS_DESCRIPTOR,
@@ -64,6 +66,20 @@ impl Default for MultiLanguageTransformer {
 }
 
 impl MultiLanguageTransformer {
+    /// Returns a transformer configured with extended standalone rules (used when no
+    /// dictionary deinflection database is available, e.g. the `deinflector` CLI / Anki addon).
+    pub fn extended() -> Self {
+        let mut inner = FastHashMap::with_capacity(4);
+        inner.insert("ja", LazyLanguageEntry::new(|| &*JAPANESE_TRANSFORMS_DESCRIPTOR));
+        inner.insert("en", LazyLanguageEntry::new(|| &*ENGLISH_TRANSFORMS_DESCRIPTOR));
+        inner.insert(
+            "de",
+            LazyLanguageEntry::new(|| &*GERMAN_EXTENDED_TRANSFORMS_DESCRIPTOR),
+        );
+        inner.insert("es", LazyLanguageEntry::new(|| &*SPANISH_TRANSFORMS_DESCRIPTOR));
+        Self { inner }
+    }
+
     /// Computes combined condition bitflags for `parts_of_speech` in `language`.
     ///
     /// Returns `0` if `language` has no registered transformer.
@@ -188,5 +204,34 @@ mod mlt {
         assert_eq!(unknown[0].text, "hello");
         assert_eq!(unknown[0].conditions, 0);
         assert!(unknown[0].trace.is_empty());
+    }
+
+    #[test]
+    fn default_is_strict_yomitan_and_extended_handles_strong_verbs() {
+        let strict = MultiLanguageTransformer::default();
+        let strict_de: Vec<String> = strict
+            .transform("de", "wäre")
+            .into_iter()
+            .map(|c| c.text.to_string())
+            .collect();
+        assert!(
+            !strict_de.iter().any(|c| c == "sein" || c == "ware"),
+            "Strict default German should not produce sein/ware from wäre: {strict_de:?}"
+        );
+
+        let extended = MultiLanguageTransformer::extended();
+        let ext_de: Vec<String> = extended
+            .transform("de", "wäre")
+            .into_iter()
+            .map(|c| c.text.to_string())
+            .collect();
+        assert!(
+            ext_de.iter().any(|c| c == "sein"),
+            "Extended German should produce sein from wäre: {ext_de:?}"
+        );
+        assert!(
+            !ext_de.iter().any(|c| c == "ware"),
+            "Extended German must not produce ware from wäre: {ext_de:?}"
+        );
     }
 }
