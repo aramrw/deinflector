@@ -43,8 +43,6 @@ pub mod multi_language_transformer;
 pub mod text_preprocessors;
 /// Reusable text processors (capitalization, diacritic removal, radical normalization).
 pub mod text_processors;
-/// Text scanning utilities (currently reserved/empty).
-pub mod text_scanner;
 /// Core `LanguageTransformer` engine, rule types, conditions, and trace structures.
 pub mod transformer;
 /// Helper constructors for building inflection and stem-change rules.
@@ -53,5 +51,3 @@ pub mod transforms;
 pub mod wanakana;
 /// Chinese text utilities and language module.
 pub mod zh;
-
-fn main() {}

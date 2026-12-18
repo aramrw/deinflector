@@ -10,7 +10,7 @@ keywords = ["yomichan", "yomichan_rs", "deinflect", "yomitan", "language-transfo
 exclude = ["tests"]
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
 
 [[bin]]
 name = "deinflector"
