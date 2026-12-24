@@ -137,6 +137,17 @@ fn expand_target_forms(lang: &str, target: &str) -> HashSet<String> {
             "jeder" => Some("jed"),
             "welcher" => Some("welch"),
             "mancher" => Some("manch"),
+            "anderer" => Some("ander"),
+            "solcher" => Some("solch"),
+            "jener" => Some("jen"),
+            "aller" => Some("all"),
+            "beider" => Some("beid"),
+            "einiger" => Some("einig"),
+            "etlicher" => Some("etlich"),
+            "jeglicher" => Some("jeglich"),
+            "sämtlicher" => Some("sämtlich"),
+            "irgendeiner" => Some("irgendein"),
+            "mehrerer" => Some("mehrer"),
             _ => None,
         } {
             forms.insert(base.to_string());
@@ -848,6 +859,36 @@ mod tests {
         assert_eq!(
             find_matched_token_indices(&mlt, "de", "Ware", &to_strings(&["Wäre", "gut"])),
             Vec::<usize>::new()
+        );
+    }
+
+    #[test]
+    fn german_er_determiner_headwords_match_inflected_forms() {
+        let mlt = MultiLanguageTransformer::extended();
+        let sentence = to_strings(&[
+            "Nicht",
+            "ganz",
+            "Ich",
+            "hab",
+            "keine",
+            "Gruppe",
+            "weil",
+            "sich",
+            "die",
+            "anderen",
+            "untereinander",
+            "wohl",
+            "schon",
+            "gut",
+            "kennen",
+        ]);
+        assert_eq!(
+            find_matched_token_indices(&mlt, "de", "anderer", &sentence),
+            vec![9]
+        );
+        assert_eq!(
+            find_matched_token_indices(&mlt, "de", "solcher", &to_strings(&["solchen", "Dingen"])),
+            vec![0]
         );
     }
 }
