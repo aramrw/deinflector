@@ -37,6 +37,8 @@ pub mod ja;
 pub mod language_d;
 /// High-level query helpers over the supported language descriptors.
 pub mod languages;
+/// Token-to-headword matching helpers (shared by `deinflector` and `yomichanrs-cli`).
+pub mod matcher;
 /// Multi-language deinflection engine ([`multi_language_transformer::MultiLanguageTransformer`]).
 pub mod multi_language_transformer;
 /// Reusable text preprocessors (width conversion, kana conversion, etc.).
